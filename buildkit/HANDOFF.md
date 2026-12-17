@@ -16,6 +16,19 @@ the rest of the level. Failures log one line. `buildkit/TradeTest.java` checks i
 393 vanilla trades. Offers can't be built offline (item components aren't bound), so check the tab in game.
 Limit: trades added only by a server-side datapack are not seen on a dedicated server.
 
+## Loot tables from the jars (port6, needs an in-game check)
+On a dedicated server JER used to get `LootTable.EMPTY` for every table (upstream commented out the loader in
+1.20.6), so mob drops and chest loot were blank. `LootTableHelper.getLootTableFetcher()` now picks: the integrated
+server in singleplayer, else `LootTableScanner` over `getDataRoots()`, else empty. The scanner reads
+`data/*/loot_table`, `data/*/predicate` and `data/*/item_modifier` and decodes them against `MappedRegistry`
+registration lookups, so tables that refer to other tables or named predicates resolve (the game's own loader works
+the same way). It runs once per client registryAccess. A broken file is skipped on its own and counted.
+`getAllChestLootTablesResourceKeys()` now lists every `chests/...` table (58 vanilla, plus modded) and keeps the
+hand-typed list only if nothing can be listed. Modded chests are named `ns:chests/...`; chests without a JER
+translation (trial chambers etc.) show their raw id. `buildkit/LootTest.java`: all 1473 vanilla tables decode, and
+broken JSON, codec errors and unknown items are skipped one by one.
+Next: port7 server sync, per the plan doc "JER 26.4: server sync for loot and trades" (Thomas's revised version).
+
 ## Bigger picture
 Thomas runs a modded **Fabric 26.4** server for friends (`C:\Games\mc`, Prism on the client side) and
 ports mods that haven't been updated to 26.4 yet. JER was missing for 26.4, so we forked it, ported it
@@ -70,11 +83,12 @@ The Claude workspace can't reach maven.fabricmc.net or Mojang, so the jar is bui
   `Bootstrap.bootStrap()`) to check the ore output. ItemStacks can't be created outside the game, which is
   why `collect()` returns `FoundOre` records.
 - Deliver jars to `Downloads\jeir-por` and name them `...-portN.jar`. The latest is
-  `JustEnoughResources-Fabric-26.4-1.11.0-port5.jar` (version `1.11.0.local-26.4port.5`, villager fix).
+  `JustEnoughResources-Fabric-26.4-1.11.0-port6.jar` (version `1.11.0.local-26.4port.6`, loot from the jars).
 - The Gradle build (`gradlew build`) has never been run. Architectury Loom 1.17 may need bumping for 26.4.
 
 ## Open items
 - Villager trades tab: fixed in port5, Thomas to check it on his server.
+- Mob drops and chest loot on servers: port6 reads them from the jars; Thomas to check. Server sync is port7.
 - The GitHub release has to be made by hand (the API refuses it here). Use tag `v1.11.0-26.4-fork.1`, target
   `26.4`, the notes in `Downloads\jeir-por\release-notes.md`, and the port4 jar.
 - Not yet checked in game: Ice Caves ore graphs and the biome-name tooltips in port4.

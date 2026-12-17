@@ -59,7 +59,10 @@ public class MinecraftCompat extends CompatBase {
     private void registerDungeonLoot() {
         LootTableFetcher lootTableFetcher = LootTableHelper.getLootTableFetcher();
         LootTableHelper.getAllChestLootTablesResourceKeys().stream()
-            .map(resourceKey -> new DungeonEntry(resourceKey.identifier().getPath(), lootTableFetcher.getLootTable(resourceKey)))
+            // vanilla chests keep their old names (chests/...), which the translations are keyed on; modded ones get ns:chests/...
+            .map(resourceKey -> new DungeonEntry(
+                resourceKey.identifier().getNamespace().equals("minecraft") ? resourceKey.identifier().getPath() : resourceKey.identifier().toString(),
+                lootTableFetcher.getLootTable(resourceKey)))
             .forEach(this::registerDungeonEntry);
     }
 

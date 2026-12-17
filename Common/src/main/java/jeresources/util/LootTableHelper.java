@@ -4,6 +4,7 @@ import jeresources.api.drop.LootDrop;
 import jeresources.compatibility.CompatBase;
 import jeresources.config.Settings;
 import jeresources.platform.Services;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
@@ -77,7 +78,17 @@ public class LootTableHelper {
         return toDrops(getLootTableFetcher().getLootTable(lootTableKey));
     }
 
+    /** Every chests/... loot table the game and mods have; the hand-typed vanilla list if none can be listed. */
     public static List<ResourceKey<LootTable>> getAllChestLootTablesResourceKeys() {
+        List<ResourceKey<LootTable>> found = getLootTableFetcher().knownKeys().stream()
+            .filter(key -> key.identifier().getPath().startsWith("chests/"))
+            .sorted(Comparator.comparing((ResourceKey<LootTable> key) -> !key.identifier().getNamespace().equals("minecraft"))
+                .thenComparing(key -> key.identifier().toString()))
+            .toList();
+        return found.isEmpty() ? getVanillaChestLootTablesResourceKeys() : found;
+    }
+
+    private static List<ResourceKey<LootTable>> getVanillaChestLootTablesResourceKeys() {
         ArrayList<ResourceKey<LootTable>> chestTables = new ArrayList<>();
 
         chestTables.add(BuiltInLootTables.END_CITY_TREASURE);
@@ -143,29 +154,42 @@ public class LootTableHelper {
         return mobTableBuilder.getMobTables();
     }
 
-    private static LootTableFetcher lootTableFetcher;
+    private static LootTableFetcher scannedTables;
+    private static Object scannedFor;
 
+    /**
+     * Where loot tables come from, in order: the integrated server in singleplayer; otherwise the loot table
+     * files in the game and mod jars (a dedicated server never sends them); otherwise none.
+     * The jar scan runs once per set of client registries, so joining another server scans again.
+     */
     public static LootTableFetcher getLootTableFetcher() {
         Level level = CompatBase.getServerLevel().orElseGet(CompatBase::getLevel);
-        if (level.getServer() == null) {
-            if (lootTableFetcher == null) {
-                lootTableFetcher = new LootTableFetcher();
-
-                if(Settings.disableLootManagerReloading) {
-                    return lootTableFetcher;
-                }
-
-
-//                ReloadableResourceManager reloadableResourceManager = new ReloadableResourceManager(PackType.SERVER_DATA);
-//                List<PackResources> packs = new LinkedList<>();
-//                packs.add(new ServerPacksSource(null).getVanillaPack());
-//                Services.PLATFORM.getModsList().getMods().forEach(mod -> packs.addAll(mod.getPackResources()));
-//                reloadableResourceManager.registerReloadListener(lootTableFetcher);
-//                ReloadInstance reloadInstance = reloadableResourceManager.createReload(Util.backgroundExecutor(), Minecraft.getInstance(), CompletableFuture.completedFuture(Unit.INSTANCE), packs);
-//                Minecraft.getInstance().managedBlock(reloadInstance::isDone);
-            }
-            return lootTableFetcher;
+        if (level.getServer() != null) {
+            return new LootTableFetcher(level.getServer().reloadableRegistries());
         }
-        return new LootTableFetcher(level.getServer().reloadableRegistries());
+        if (Settings.disableLootManagerReloading) {
+            return new LootTableFetcher();
+        }
+        HolderLookup.Provider registries = level.registryAccess();
+        if (scannedTables == null || scannedFor != registries) {
+            scannedFor = registries;
+            scannedTables = scanJars(registries);
+        }
+        return scannedTables;
+    }
+
+    private static LootTableFetcher scanJars(HolderLookup.Provider registries) {
+        try {
+            long start = System.nanoTime();
+            LootTableScanner.Result result = LootTableScanner.scan(Services.PLATFORM.getDataRoots(), registries);
+            LogHelper.info("Read {} loot tables from the game and mod jars in {} ms", result.tables().size(), (System.nanoTime() - start) / 1000000);
+            if (result.failed() > 0) {
+                LogHelper.info("Skipped {} loot tables that could not be read on the client, such as {}", result.failed(), result.failedSample());
+            }
+            return new LootTableFetcher(result.tables());
+        } catch (Exception e) {
+            LogHelper.warn("Could not read loot tables from the jars: {}", e.toString());
+            return new LootTableFetcher();
+        }
     }
 }
