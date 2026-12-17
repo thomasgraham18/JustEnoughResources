@@ -23,7 +23,9 @@ public class LootTest {
         for (String jar : a) {
             Path root = FileSystems.newFileSystem(Path.of(jar)).getPath("/");
             roots.add(root);
-            try (var s = Files.walk(root.resolve("data/minecraft/loot_table"))) { jsonFiles += (int) s.filter(p -> p.toString().endsWith(".json")).count(); }
+            Path vanillaTables = root.resolve("data/minecraft/loot_table");
+            if (!Files.isDirectory(vanillaTables)) continue;
+            try (var s = Files.walk(vanillaTables)) { jsonFiles += (int) s.filter(p -> p.toString().endsWith(".json")).count(); }
         }
         HolderLookup.Provider registries = VanillaRegistries.createWorldLookup();
 

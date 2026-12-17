@@ -1,7 +1,6 @@
 package jeresources.util;
 
 import com.google.gson.JsonElement;
-import com.google.gson.JsonParser;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.JsonOps;
 import com.mojang.serialization.Lifecycle;
@@ -20,11 +19,8 @@ import net.minecraft.world.level.storage.loot.functions.LootItemFunctions;
 import net.minecraft.world.level.storage.loot.predicates.LootItemCondition;
 
 import java.io.IOException;
-import java.io.Reader;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
-import java.util.stream.Stream;
 
 /**
  * Reads the loot tables from the game jar and every mod jar (data/&lt;ns&gt;/loot_table, plus the predicate and
@@ -40,22 +36,17 @@ public class LootTableScanner {
     public record Result(Map<ResourceKey<LootTable>, LootTable> tables, int failed, List<String> failedSample) {}
 
     public static Result scan(List<Path> roots, HolderLookup.Provider registries) {
-        Map<Identifier, JsonElement> tableJson = new LinkedHashMap<>();
-        Map<Identifier, JsonElement> predicateJson = new LinkedHashMap<>();
-        Map<Identifier, JsonElement> modifierJson = new LinkedHashMap<>();
+        Map<String, JsonElement> tableJson = new LinkedHashMap<>();
+        Map<String, JsonElement> predicateJson = new LinkedHashMap<>();
+        Map<String, JsonElement> modifierJson = new LinkedHashMap<>();
         Failures failures = new Failures();
         for (Path root : roots) {
             try {
-                Path data = root.resolve("data");
-                if (!Files.isDirectory(data)) continue;
-                try (Stream<Path> namespaces = Files.list(data)) {
-                    for (Path nsDir : namespaces.toList()) {
-                        String ns = fileName(nsDir);
-                        loadDir(nsDir.resolve("loot_table"), ns, tableJson, failures);
-                        loadDir(nsDir.resolve("predicate"), ns, predicateJson, failures);
-                        loadDir(nsDir.resolve("item_modifier"), ns, modifierJson, failures);
-                    }
-                }
+                DataFiles.forEachNamespace(root, (nsDir, ns) -> {
+                    loadDir(nsDir.resolve("loot_table"), ns, tableJson, failures);
+                    loadDir(nsDir.resolve("predicate"), ns, predicateJson, failures);
+                    loadDir(nsDir.resolve("item_modifier"), ns, modifierJson, failures);
+                });
             } catch (Exception e) {
                 LogHelper.debug("Could not read loot tables from {}: {}", root, e.getMessage());
             }
@@ -86,14 +77,15 @@ public class LootTableScanner {
         return new Result(Collections.unmodifiableMap(tables), failures.count, failures.sample);
     }
 
-    private static <T> Map<ResourceKey<T>, T> decodeInto(MappedRegistry<T> registry, Codec<T> codec, Map<Identifier, JsonElement> json,
+    private static <T> Map<ResourceKey<T>, T> decodeInto(MappedRegistry<T> registry, Codec<T> codec, Map<String, JsonElement> json,
                                                          RegistryOps<JsonElement> ops, Failures failures) {
         Map<ResourceKey<T>, T> decoded = new LinkedHashMap<>();
         for (var e : json.entrySet()) {
+            Identifier id = Identifier.tryParse(e.getKey());
             try {
-                var result = codec.parse(ops, e.getValue());
-                if (result.isSuccess()) {
-                    ResourceKey<T> key = ResourceKey.create(registry.key(), e.getKey());
+                var result = id == null ? null : codec.parse(ops, e.getValue());
+                if (result != null && result.isSuccess()) {
+                    ResourceKey<T> key = ResourceKey.create(registry.key(), id);
                     T value = result.getOrThrow();
                     registry.register(key, value, RegistrationInfo.BUILT_IN);
                     decoded.put(key, value);
@@ -102,26 +94,16 @@ public class LootTableScanner {
             } catch (RuntimeException ignored) {
                 // a broken file must not stop the rest
             }
-            failures.add(e.getKey().toString());
+            failures.add(e.getKey());
         }
         return decoded;
     }
 
-    private static void loadDir(Path dir, String ns, Map<Identifier, JsonElement> out, Failures failures) throws IOException {
-        if (!Files.isDirectory(dir)) return;
-        try (Stream<Path> files = Files.walk(dir)) {
-            for (Path file : files.filter(p -> p.toString().endsWith(".json")).sorted().toList()) {
-                String rel = dir.relativize(file).toString().replace('\\', '/');
-                Identifier id = Identifier.tryBuild(ns, rel.substring(0, rel.length() - ".json".length()));
-                if (id == null) continue;
-                try (Reader reader = Files.newBufferedReader(file)) {
-                    out.put(id, JsonParser.parseReader(reader));
-                } catch (Exception e) {
-                    out.remove(id); // the game would reject this file too, so it does not fall back to an earlier one
-                    failures.add(id.toString());
-                }
-            }
-        }
+    private static void loadDir(Path dir, String ns, Map<String, JsonElement> out, Failures failures) throws IOException {
+        DataFiles.loadDir(dir, ns, out::put, id -> {
+            out.remove(id); // the game would reject this file too, so it does not fall back to an earlier one
+            failures.add(id);
+        });
     }
 
     private static final class Failures {
@@ -132,10 +114,5 @@ public class LootTableScanner {
             count++;
             if (sample.size() < LOGGED_FAILURES) sample.add(id);
         }
-    }
-
-    private static String fileName(Path p) {
-        String name = p.getFileName().toString();
-        return name.endsWith("/") ? name.substring(0, name.length() - 1) : name;
     }
 }

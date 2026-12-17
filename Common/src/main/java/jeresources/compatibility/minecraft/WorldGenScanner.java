@@ -3,7 +3,6 @@ package jeresources.compatibility.minecraft;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import com.mojang.serialization.JsonOps;
 import jeresources.api.distributions.DistributionCustom;
 import jeresources.api.drop.LootDrop;
@@ -11,6 +10,7 @@ import jeresources.api.restrictions.BiomeRestriction;
 import jeresources.api.restrictions.DimensionRestriction;
 import jeresources.api.restrictions.Restriction;
 import jeresources.entry.WorldGenEntry;
+import jeresources.util.DataFiles;
 import jeresources.util.LogHelper;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -31,13 +31,10 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.data.registries.VanillaRegistries;
 
 import java.io.IOException;
-import java.io.Reader;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.stream.Stream;
 
 /**
  * Builds ore distributions from the world-gen data shipped in the game jar and in every mod jar,
@@ -129,49 +126,20 @@ public class WorldGenScanner {
     // ---------------------------------------------------------------- loading
 
     private void load(Path root) throws IOException {
-        Path data = root.resolve("data");
-        if (!Files.isDirectory(data)) return;
-        try (Stream<Path> namespaces = Files.list(data)) {
-            for (Path nsDir : namespaces.toList()) {
-                String ns = fileName(nsDir);
-                loadDir(nsDir.resolve("worldgen/placed_feature"), ns, (id, json) -> placedFeatures.put(id, json.getAsJsonObject()));
-                loadDir(nsDir.resolve("worldgen/configured_feature"), ns, (id, json) -> features.put(id, json.getAsJsonObject()));
-                loadDir(nsDir.resolve("worldgen/feature"), ns, (id, json) -> features.put(id, json.getAsJsonObject()));
-                loadDir(nsDir.resolve("worldgen/biome"), ns, (id, json) -> biomes.put(id, json.getAsJsonObject()));
-                loadDir(nsDir.resolve("loot_table/blocks"), ns, (id, json) -> blockLootTables.put(id, json.getAsJsonObject()));
-                loadDir(nsDir.resolve("tags/worldgen/biome"), ns, (id, json) -> mergeTag(biomeTags, id, json));
-                loadDir(nsDir.resolve("tags/worldgen/placed_feature"), ns, (id, json) -> mergeTag(placedFeatureTags, id, json));
-                loadDir(nsDir.resolve("tags/block"), ns, (id, json) -> mergeTag(blockTags, id, json));
-            }
-        }
+        DataFiles.forEachNamespace(root, (nsDir, ns) -> {
+            loadDir(nsDir.resolve("worldgen/placed_feature"), ns, (id, json) -> placedFeatures.put(id, json.getAsJsonObject()));
+            loadDir(nsDir.resolve("worldgen/configured_feature"), ns, (id, json) -> features.put(id, json.getAsJsonObject()));
+            loadDir(nsDir.resolve("worldgen/feature"), ns, (id, json) -> features.put(id, json.getAsJsonObject()));
+            loadDir(nsDir.resolve("worldgen/biome"), ns, (id, json) -> biomes.put(id, json.getAsJsonObject()));
+            loadDir(nsDir.resolve("loot_table/blocks"), ns, (id, json) -> blockLootTables.put(id, json.getAsJsonObject()));
+            loadDir(nsDir.resolve("tags/worldgen/biome"), ns, (id, json) -> DataFiles.mergeTag(biomeTags, id, json));
+            loadDir(nsDir.resolve("tags/worldgen/placed_feature"), ns, (id, json) -> DataFiles.mergeTag(placedFeatureTags, id, json));
+            loadDir(nsDir.resolve("tags/block"), ns, (id, json) -> DataFiles.mergeTag(blockTags, id, json));
+        });
     }
 
-    private interface JsonSink { void accept(String id, JsonElement json); }
-
-    private static void loadDir(Path dir, String ns, JsonSink sink) throws IOException {
-        if (!Files.isDirectory(dir)) return;
-        try (Stream<Path> files = Files.walk(dir)) {
-            for (Path file : files.filter(p -> p.toString().endsWith(".json")).toList()) {
-                String rel = dir.relativize(file).toString().replace('\\', '/');
-                String id = ns + ":" + rel.substring(0, rel.length() - ".json".length());
-                try (Reader reader = Files.newBufferedReader(file)) {
-                    sink.accept(id, JsonParser.parseReader(reader));
-                } catch (Exception e) {
-                    LogHelper.debug("Skipping unreadable world-gen file {}: {}", file, e.getMessage());
-                }
-            }
-        }
-    }
-
-    private static void mergeTag(Map<String, List<String>> tags, String id, JsonElement json) {
-        JsonObject obj = json.getAsJsonObject();
-        List<String> values = tags.computeIfAbsent(id, k -> new ArrayList<>());
-        if (obj.has("replace") && obj.get("replace").getAsBoolean()) values.clear();
-        if (obj.has("values")) {
-            for (JsonElement v : obj.getAsJsonArray("values")) {
-                values.add(v.isJsonObject() ? v.getAsJsonObject().get("id").getAsString() : v.getAsString());
-            }
-        }
+    private static void loadDir(Path dir, String ns, DataFiles.JsonSink sink) throws IOException {
+        DataFiles.loadDir(dir, ns, sink, id -> LogHelper.debug("Skipping unreadable world-gen file {}", id));
     }
 
     private static Set<String> resolveTag(Map<String, List<String>> tags, String tagId) {
@@ -503,10 +471,5 @@ public class WorldGenScanner {
 
     private static String normalize(String id) {
         return id.contains(":") ? id : "minecraft:" + id;
-    }
-
-    private static String fileName(Path p) {
-        String s = p.getFileName().toString();
-        return s.endsWith("/") ? s.substring(0, s.length() - 1) : s;
     }
 }

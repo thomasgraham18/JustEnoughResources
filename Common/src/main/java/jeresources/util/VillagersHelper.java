@@ -1,8 +1,6 @@
 package jeresources.util;
 
 import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import com.mojang.serialization.JsonOps;
 import jeresources.entry.VillagerEntry;
 import jeresources.entry.WanderingTraderEntry;
@@ -22,12 +20,9 @@ import net.minecraft.world.item.trading.VillagerTrade;
 import net.minecraft.world.level.block.state.BlockState;
 
 import java.io.IOException;
-import java.io.Reader;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.function.Predicate;
-import java.util.stream.Stream;
 
 public class VillagersHelper {
     private static final String WANDERING_TRADER_PREFIX = "wandering_trader";
@@ -122,21 +117,16 @@ public class VillagersHelper {
      * trade_set "trades" field (a tag, an id or a list of ids) is resolved here so no villager_trade registry is needed.
      */
     public static TradeSource fromDataFiles(List<Path> roots, HolderLookup.Provider registries) {
-        Map<Identifier, JsonElement> tradeJson = new LinkedHashMap<>();
-        Map<Identifier, JsonElement> tradeSetJson = new LinkedHashMap<>();
-        Map<Identifier, List<String>> tags = new HashMap<>();
+        Map<String, JsonElement> tradeJson = new LinkedHashMap<>();
+        Map<String, JsonElement> tradeSetJson = new LinkedHashMap<>();
+        Map<String, List<String>> tags = new HashMap<>();
         for (Path root : roots) {
             try {
-                Path data = root.resolve("data");
-                if (!Files.isDirectory(data)) continue;
-                try (Stream<Path> namespaces = Files.list(data)) {
-                    for (Path nsDir : namespaces.toList()) {
-                        String ns = fileName(nsDir);
-                        loadDir(nsDir.resolve("villager_trade"), ns, tradeJson::put);
-                        loadDir(nsDir.resolve("trade_set"), ns, tradeSetJson::put);
-                        loadDir(nsDir.resolve("tags/villager_trade"), ns, (id, json) -> mergeTag(tags, id, json));
-                    }
-                }
+                DataFiles.forEachNamespace(root, (nsDir, ns) -> {
+                    loadDir(nsDir.resolve("villager_trade"), ns, tradeJson::put);
+                    loadDir(nsDir.resolve("trade_set"), ns, tradeSetJson::put);
+                    loadDir(nsDir.resolve("tags/villager_trade"), ns, (id, json) -> DataFiles.mergeTag(tags, id, json));
+                });
             } catch (Exception e) {
                 LogHelper.debug("Could not read villager trades from {}: {}", root, e.getMessage());
             }
@@ -146,9 +136,11 @@ public class VillagersHelper {
         Map<Identifier, VillagerTrade> trades = new HashMap<>();
         int failed = 0;
         for (var e : tradeJson.entrySet()) {
+            Identifier tradeId = Identifier.tryParse(e.getKey());
+            if (tradeId == null) continue;
             var result = VillagerTrade.CODEC.parse(ops, e.getValue());
             if (result.isSuccess()) {
-                trades.put(e.getKey(), result.getOrThrow());
+                trades.put(tradeId, result.getOrThrow());
             } else {
                 failed++;
                 LogHelper.debug("Skipping villager trade {}: {}", e.getKey(), result.error().map(err -> err.message()).orElse("?"));
@@ -158,12 +150,14 @@ public class VillagersHelper {
 
         Map<ResourceKey<TradeSet>, List<VillagerTrade>> sets = new LinkedHashMap<>();
         for (var e : tradeSetJson.entrySet()) {
+            Identifier setId = Identifier.tryParse(e.getKey());
+            if (setId == null) continue;
             List<VillagerTrade> list = new ArrayList<>();
             for (Identifier id : tradeIds(e.getValue(), tags)) {
                 VillagerTrade trade = trades.get(id);
                 if (trade != null) list.add(trade);
             }
-            sets.put(ResourceKey.create(Registries.TRADE_SET, e.getKey()), list);
+            sets.put(ResourceKey.create(Registries.TRADE_SET, setId), list);
         }
         return new TradeSource() {
             @Override
@@ -179,7 +173,7 @@ public class VillagersHelper {
     }
 
     /** The trade ids a trade_set's "trades" field names, in order and without duplicates. */
-    private static Set<Identifier> tradeIds(JsonElement tradeSet, Map<Identifier, List<String>> tags) {
+    private static Set<Identifier> tradeIds(JsonElement tradeSet, Map<String, List<String>> tags) {
         Set<Identifier> out = new LinkedHashSet<>();
         if (!tradeSet.isJsonObject()) return out;
         JsonElement trades = tradeSet.getAsJsonObject().get("trades");
@@ -192,52 +186,19 @@ public class VillagersHelper {
         return out;
     }
 
-    private static void addEntry(String entry, Map<Identifier, List<String>> tags, Set<Identifier> out, Set<Identifier> seenTags) {
+    private static void addEntry(String entry, Map<String, List<String>> tags, Set<Identifier> out, Set<Identifier> seenTags) {
         if (entry.startsWith("#")) {
             Identifier tag = Identifier.tryParse(entry.substring(1));
             if (tag == null || !seenTags.add(tag)) return;
-            for (String v : tags.getOrDefault(tag, List.of())) addEntry(v, tags, out, seenTags);
+            for (String v : tags.getOrDefault(tag.toString(), List.of())) addEntry(v, tags, out, seenTags);
         } else {
             Identifier id = Identifier.tryParse(entry);
             if (id != null) out.add(id);
         }
     }
 
-    private interface JsonSink {
-        void accept(Identifier id, JsonElement json);
-    }
-
-    private static void loadDir(Path dir, String ns, JsonSink sink) throws IOException {
-        if (!Files.isDirectory(dir)) return;
-        try (Stream<Path> files = Files.walk(dir)) {
-            for (Path file : files.filter(p -> p.toString().endsWith(".json")).sorted().toList()) {
-                String rel = dir.relativize(file).toString().replace('\\', '/');
-                Identifier id = Identifier.tryBuild(ns, rel.substring(0, rel.length() - ".json".length()));
-                if (id == null) continue;
-                try (Reader reader = Files.newBufferedReader(file)) {
-                    sink.accept(id, JsonParser.parseReader(reader));
-                } catch (Exception e) {
-                    LogHelper.debug("Skipping unreadable villager trade file {}: {}", file, e.getMessage());
-                }
-            }
-        }
-    }
-
-    private static void mergeTag(Map<Identifier, List<String>> tags, Identifier id, JsonElement json) {
-        if (!json.isJsonObject()) return;
-        JsonObject obj = json.getAsJsonObject();
-        List<String> values = tags.computeIfAbsent(id, k -> new ArrayList<>());
-        if (obj.has("replace") && obj.get("replace").getAsBoolean()) values.clear();
-        if (obj.has("values")) {
-            for (JsonElement v : obj.getAsJsonArray("values")) {
-                values.add(v.isJsonObject() ? v.getAsJsonObject().get("id").getAsString() : v.getAsString());
-            }
-        }
-    }
-
-    private static String fileName(Path p) {
-        String name = p.getFileName().toString();
-        return name.endsWith("/") ? name.substring(0, name.length() - 1) : name;
+    private static void loadDir(Path dir, String ns, DataFiles.JsonSink sink) throws IOException {
+        DataFiles.loadDir(dir, ns, sink, id -> LogHelper.debug("Skipping unreadable villager trade file {}", id));
     }
 
     // ------------------------------------------------------------------ professions
