@@ -12,5 +12,4 @@ rootProject.name = "JustEnoughResources"
 include(
 		"CommonApi", "Common",
         "Fabric",
-        "NeoForge",
 )

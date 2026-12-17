@@ -7,8 +7,8 @@ import jeresources.compatibility.api.MobRegistryImpl;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
-import net.minecraft.client.gui.screens.inventory.InventoryScreen;
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.gui.screens.social.EntityPortraitWidget;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -32,7 +32,8 @@ public class RenderHelper {
         mouseX = renderInfo.mouseX;
         mouseY = renderInfo.mouseY;
         livingEntity.setId(-9999); // TODO can I just do this? or should I have smarter way of setting the ID
-        InventoryScreen.extractEntityInInventoryFollowsMouse(guiGraphics, screenRectangle.left(), screenRectangle.top(), screenRectangle.right(), screenRectangle.bottom(), scale, yOffset, mouseX, mouseY, livingEntity);
+        // 26.4: the follow-mouse helper moved to EntityPortraitWidget and now reads the mouse position itself
+        EntityPortraitWidget.extractEntityInInventoryFollowsMouse(guiGraphics, screenRectangle.left(), screenRectangle.top(), screenRectangle.right(), screenRectangle.bottom(), scale, yOffset, livingEntity);
     }
 
     public static void renderChest(GuiGraphicsExtractor guiGraphics, float x, float y, float rotate, float scale, float lidAngle) {
@@ -90,7 +91,7 @@ public class RenderHelper {
 
     public static void drawTexturedModalRect(GuiGraphicsExtractor guiGraphics, Identifier resource, int x, int y, int u, int v, int width, int height) {
         guiGraphics.blit(
-                RenderPipelines.GUI_TEXTURED,
+                GuiPipeline.TEXTURED,
                 resource,
                 x,
                 y,
