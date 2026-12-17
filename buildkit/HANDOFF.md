@@ -1,40 +1,20 @@
 # JER 26.4 fork: handoff notes
 
-## Current task: full villager trades fix (decided)
-Make JER's villager trades tab work on a **dedicated server**, not only in singleplayer, including trades that
-mods add. Do it like WorldGenScanner does for ores: read the trade data from the game and mod jars on the
-client instead of relying on server registries that never reach the client.
-
-Why: `VillagersHelper.initRegistry` calls
-`Minecraft.getInstance().level.registryAccess().lookupOrThrow(Registries.TRADE_SET)`, and in 26.4 the
-`trade_set` and `villager_trade` registries are not synced to clients. On Thomas's server the log shows
-`IllegalStateException: Missing registry: minecraft:trade_set` and the tab is missing. This is an upstream
-bug too (there's a TODO in the code).
-
-Suggested approach (check each against the real 26.4 classes; `javap -p` on the MC jar works, and the
-jar has LocalVariableTable names):
-1. Prefer real registries when they exist: if `Minecraft.getInstance().getSingleplayerServer() != null`,
-   use its `registryAccess()`. If the client's registryAccess has TRADE_SET, use that.
-2. Otherwise build the trade data from the data roots (`Services.PLATFORM.getDataRoots()`, the same as
-   WorldGenScanner):
-   - load `data/*/villager_trade/**.json`, `data/*/trade_set/**.json` and the tags
-     `data/*/tags/villager_trade/**.json`, merging tags across jars and honouring `replace`
-   - decode with the game's codecs (`VillagerTrade.CODEC`, `TradeSet.CODEC`) through
-     `RegistryOps.create(JsonOps.INSTANCE, lookupProvider)`. Base the provider on the client's
-     registryAccess (items, enchantments and the like are synced) plus a lookup for VILLAGER_TRADE built
-     from the decoded trades and their tags, so `TradeSet.trades()` (a HolderSet, often a tag such as
-     `#minecraft:armorer/level_1`) resolves
-   - `TradeSet.amount()` is a `Holder<ContextIntProvider>`; check whether it needs a registry or is
-     inline
-   - map professions to trade sets with the existing `profession.tradeSetsByLevel()`
-     (`Int2Object<ResourceKey<TradeSet>>`); wandering trader trades are `villager_trade` entries whose
-     path starts with `wandering_trader_` (existing logic)
-3. If anything fails, log one line and skip the tab. No stack-trace spam.
-4. Test offline with a harness like `buildkit/ScanTest.java` (Bootstrap.bootStrap(), then
-   `VanillaRegistries.createLookup()` or similar as the base provider). Print trades per profession and level
-   for a few villagers and compare with the vanilla JSON. Then build portN and have Thomas check the tab
-   on his server.
-5. Make this its own commit, with the same author and co-author convention, and push to the fork.
+## Villager trades fix (done in port5, needs an in-game check)
+JER's villager tab was missing on dedicated servers: in 26.4 the `trade_set` and `villager_trade` registries
+are not synced to clients (`Missing registry: minecraft:trade_set`). `VillagersHelper` now picks a
+`TradeSource`:
+1. the integrated server's registries in singleplayer, or the client's if it ever has `trade_set`;
+2. otherwise the data files from `getDataRoots()` (game jar + every mod jar): `data/*/villager_trade`,
+   `data/*/trade_set` and `data/*/tags/villager_trade` (tags merged across jars, `replace` honoured).
+   Trades are decoded with `VillagerTrade.CODEC` through `RegistryOps` on the client's registryAccess; the
+   trade set's `trades` field (tag, id or list) is resolved by hand, so no villager_trade registry is needed.
+   `amount` is not needed by JER.
+Wandering trader = every trade in trade sets named `*:wandering_trader/...` (the old `wandering_trader_` prefix
+never matched 26.4's ids). `TradeList` now skips a single trade whose offer can't be built instead of dropping
+the rest of the level. Failures log one line. `buildkit/TradeTest.java` checks it offline: 68 trade sets, all
+393 vanilla trades. Offers can't be built offline (item components aren't bound), so check the tab in game.
+Limit: trades added only by a server-side datapack are not seen on a dedicated server.
 
 ## Bigger picture
 Thomas runs a modded **Fabric 26.4** server for friends (`C:\Games\mc`, Prism on the client side) and
@@ -80,6 +60,8 @@ The Claude workspace can't reach maven.fabricmc.net or Mojang, so the jar is bui
 - Dependencies are in `C:\Users\thomas\Downloads\jeir-por`:
   - `jer-deps-for-claude.tgz` (Prism `libraries/` plus the Fabric API, JEI, Cloth Config and Mod Menu jars)
   - `OpenJDK25U-jdk_x64_linux_hotspot_25.0.5.1_2.tar.gz`
+- build.sh also runs on Windows in Git Bash with the installed Temurin 25 (it switches to `;` and C:\\ paths).
+  Extract `jer-deps-for-claude.tgz` to a scratch folder and pass that as `<deps-dir>`.
 - Stage both into the workspace, extract the deps into a folder and the JDK somewhere, then run:
   `bash buildkit/build.sh <deps-dir> <repo-dir> <jdk>/bin <version>`
 - `Widen.java` applies JER's access widener and the dependencies' transitive class tweakers to the MC jar
@@ -88,11 +70,11 @@ The Claude workspace can't reach maven.fabricmc.net or Mojang, so the jar is bui
   `Bootstrap.bootStrap()`) to check the ore output. ItemStacks can't be created outside the game, which is
   why `collect()` returns `FoundOre` records.
 - Deliver jars to `Downloads\jeir-por` and name them `...-portN.jar`. The latest is
-  `JustEnoughResources-Fabric-26.4-1.11.0-port4.jar`, which matches commit 4.
+  `JustEnoughResources-Fabric-26.4-1.11.0-port5.jar` (version `1.11.0.local-26.4port.5`, villager fix).
 - The Gradle build (`gradlew build`) has never been run. Architectury Loom 1.17 may need bumping for 26.4.
 
 ## Open items
-- Villager trades tab missing on servers: in progress, see "Current task" above (full fix chosen).
+- Villager trades tab: fixed in port5, Thomas to check it on his server.
 - The GitHub release has to be made by hand (the API refuses it here). Use tag `v1.11.0-26.4-fork.1`, target
   `26.4`, the notes in `Downloads\jeir-por\release-notes.md`, and the port4 jar.
 - Not yet checked in game: Ice Caves ore graphs and the biome-name tooltips in port4.

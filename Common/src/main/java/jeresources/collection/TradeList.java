@@ -63,13 +63,18 @@ public class TradeList extends LinkedList<TradeList.Trade> {
 
         for (VillagerTrade villagerTrade : villagerTrades) {
             MerchantOffers tempList = new MerchantOffers();
-            for (int itr = 0; itr < 100; itr++) {
-                MerchantOffer offer = villagerTrade.getOffer(ctx);
-                if (offer != null) {
-                    tempList.add(offer);
+            try {
+                for (int itr = 0; itr < 100; itr++) {
+                    MerchantOffer offer = villagerTrade.getOffer(ctx);
+                    if (offer != null) {
+                        tempList.add(offer);
+                    }
                 }
+            } catch (RuntimeException e) {
+                // some trades need a real villager or level (merchant predicates, map trades); skip just this one
+                tempList.clear();
             }
-            if (tempList.isEmpty()) return;
+            if (tempList.isEmpty()) continue;
             ItemStack costA = tempList.getFirst().getCostA();
             ItemStack costB = tempList.getFirst().getCostB();
             ItemStack result = tempList.getFirst().getResult();
