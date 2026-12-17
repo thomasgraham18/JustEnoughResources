@@ -399,26 +399,15 @@ public class WorldGenScanner {
         return shape;
     }
 
-    private HolderLookup.RegistryLookup<Biome> biomeLookup;
-
-    private Restriction restrictionFor(DimensionInfo info, Set<String> inBiomes, Set<String> allBiomes) {
+    private static Restriction restrictionFor(DimensionInfo info, Set<String> inBiomes, Set<String> allBiomes) {
         // listed in (nearly) every biome of the dimension, or unknown: treat as dimension-wide
         if (inBiomes.isEmpty() || allBiomes.isEmpty() || inBiomes.size() >= allBiomes.size() * 0.75) {
             return new Restriction(info.restriction());
         }
-        // BiomeRestriction's ResourceKey varargs constructor intersects its arguments, so resolve the biomes here
-        // and use the Biome varargs constructor (a plain list). One shared lookup keeps the Biome objects comparable.
-        try {
-            if (biomeLookup == null) biomeLookup = VanillaRegistries.createWorldLookup().lookupOrThrow(Registries.BIOME);
-        } catch (Exception e) {
-            return new Restriction(info.restriction());
-        }
-        List<Biome> resolved = new ArrayList<>();
-        for (String b : inBiomes) {
-            biomeLookup.get(ResourceKey.create(Registries.BIOME, Identifier.parse(b))).ifPresent(h -> resolved.add(h.value()));
-        }
-        if (resolved.isEmpty()) return new Restriction(info.restriction()); // only modded biomes: show dimension-wide
-        return new Restriction(new BiomeRestriction(resolved.get(0), resolved.subList(1, resolved.size()).toArray(new Biome[0])), info.restriction());
+        List<ResourceKey<Biome>> keys = inBiomes.stream()
+            .map(b -> ResourceKey.create(Registries.BIOME, Identifier.parse(b)))
+            .toList();
+        return new Restriction(new BiomeRestriction(keys), info.restriction());
     }
 
     private static void foundFor(String id, OreSpec spec, float[] shape, double veinsPerChunk, Restriction restriction, Set<String> oreTag, List<FoundOre> found) {

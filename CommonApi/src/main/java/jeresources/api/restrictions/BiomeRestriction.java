@@ -2,6 +2,7 @@ package jeresources.api.restrictions;
 
 import jeresources.api.util.BiomeHelper;
 import net.minecraft.client.resources.language.I18n;
+import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Biomes;
@@ -36,6 +37,8 @@ public class BiomeRestriction {
    public static final BiomeRestriction BADLANDS = new BiomeRestriction(Biomes.BADLANDS);
 
     private List<Biome> biomes = new ArrayList<>();
+    // biome IDs, used for names and comparisons (also covers modded biomes that aren't in the vanilla lookup)
+    private List<Identifier> biomeIds = null;
     private Restriction.Type restrictionType;
 
     public BiomeRestriction() {
@@ -105,31 +108,53 @@ public class BiomeRestriction {
         return biomes;
     }
 
+    /**
+     * Whitelist of exactly these biomes (a plain list, unlike the ResourceKey varargs constructor,
+     * which intersects biome categories).
+     */
+    public BiomeRestriction(java.util.Collection<ResourceKey<Biome>> biomeKeys) {
+        this.restrictionType = Restriction.Type.WHITELIST;
+        this.biomeIds = new ArrayList<>();
+        for (ResourceKey<Biome> key : biomeKeys) {
+            this.biomeIds.add(key.identifier());
+            BiomeHelper.findBiome(key).ifPresent(this.biomes::add);
+        }
+    }
+
+    private List<Identifier> ids() {
+        if (biomeIds == null) {
+            biomeIds = new ArrayList<>();
+            for (Biome biome : biomes) BiomeHelper.getKey(biome).ifPresent(k -> biomeIds.add(k.identifier()));
+        }
+        return biomeIds;
+    }
+
     public List<String> toStringList() {
-        // TODO: fix this to string function
-        return biomes.stream().filter(biome -> !biome.toString().equals("")).map(biome -> "  " + I18n.get("biome." + biome.toString().replace(":","."))).collect(Collectors.toList());
+        return ids().stream()
+            .map(id -> "  " + I18n.get("biome." + id.getNamespace() + "." + id.getPath()))
+            .collect(Collectors.toList());
     }
 
     @Override
     public boolean equals(Object obj) {
         if (obj instanceof BiomeRestriction) {
             BiomeRestriction other = (BiomeRestriction) obj;
-            return other.biomes.size() == biomes.size() && other.biomes.containsAll(biomes);
+            return other.restrictionType == restrictionType && other.ids().size() == ids().size() && other.ids().containsAll(ids());
         }
         return false;
     }
 
     public boolean isMergeAble(BiomeRestriction other) {
-        return other.restrictionType == Restriction.Type.NONE || (this.restrictionType != Restriction.Type.NONE && !biomes.isEmpty() && other.biomes.containsAll(biomes));
+        return other.restrictionType == Restriction.Type.NONE || (this.restrictionType != Restriction.Type.NONE && !ids().isEmpty() && other.ids().containsAll(ids()));
     }
 
     @Override
     public String toString() {
-        return "Biomes: " + restrictionType + (restrictionType != Restriction.Type.NONE ? " - " + biomes.size() : "");
+        return "Biomes: " + restrictionType + (restrictionType != Restriction.Type.NONE ? " - " + ids() : "");
     }
 
     @Override
     public int hashCode() {
-        return restrictionType.hashCode() ^ biomes.hashCode();
+        return restrictionType.hashCode() ^ new java.util.HashSet<>(ids()).hashCode();
     }
 }
