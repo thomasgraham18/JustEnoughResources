@@ -81,6 +81,14 @@ public class SyncTest {
         check("zombie keeps its pools", decoded.tables().get(lootKey("minecraft:entities/zombie")).pools.size()
             == jars.tables().get(lootKey("minecraft:entities/zombie")).pools.size());
 
+        // a real client has no worldgen/structure registry; exploration-map chests point at structures in it
+        HolderLookup.Provider clientLike = HolderLookup.Provider.create(world.listRegistries().filter(r -> !r.key().equals(Registries.STRUCTURE)));
+        check("test client really lacks worldgen/structure", clientLike.lookup(Registries.STRUCTURE).isEmpty());
+        LootTableScanner.Result onClient = LootTableScanner.decode(received.lootTables(), received.predicates(), received.itemModifiers(), clientLike);
+        System.out.println("decoded without the structure registry: " + onClient.tables().size() + ", failed " + onClient.failed() + " " + onClient.failedSample());
+        check("every table decodes on a client without the structure registry", onClient.tables().size() == jars.tables().size() && onClient.failed() == 0);
+        check("shipwreck_map (exploration map) decodes on that client", onClient.tables().containsKey(lootKey("minecraft:chests/shipwreck_map")));
+
         VillagersHelper.TradeSource fileTrades = VillagersHelper.fromDataFiles(roots, world);
         VillagersHelper.TradeSource bundleTrades = VillagersHelper.decode(received.villagerTrades(), received.tradeSets(), world);
         System.out.println("trade sets: jar scan " + fileTrades.tradeSetKeys().size() + ", bundle " + bundleTrades.tradeSetKeys().size()

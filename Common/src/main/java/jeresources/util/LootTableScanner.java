@@ -75,12 +75,20 @@ public class LootTableScanner {
             Registries.LOOT_TABLE, tableRegistry.createRegistrationLookup(),
             Registries.PREDICATE, predicateRegistry.createRegistrationLookup(),
             Registries.ITEM_MODIFIER, modifierRegistry.createRegistrationLookup());
+        // Some registries live only on the server and never reach the client, such as worldgen/structure, which
+        // exploration maps point at (shipwreck_map, underwater_ruin_*). Ids and tags in those are accepted as
+        // unbound references: JER shows the map item, never the structure, so nothing reads them.
+        Map<ResourceKey<? extends Registry<?>>, HolderGetter<?>> serverOnly = new HashMap<>();
         HolderGetter.Provider lookups = new HolderGetter.Provider() {
             @Override
-            @SuppressWarnings("unchecked")
+            @SuppressWarnings({"unchecked", "rawtypes"})
             public <T> Optional<? extends HolderGetter<T>> lookup(ResourceKey<? extends Registry<? extends T>> key) {
                 HolderGetter<?> getter = loading.get(key);
-                return getter != null ? Optional.of((HolderGetter<T>) getter) : registries.lookup(key);
+                if (getter != null) return Optional.of((HolderGetter<T>) getter);
+                Optional<? extends HolderGetter<T>> known = registries.lookup(key);
+                if (known.isPresent()) return known;
+                return Optional.of((HolderGetter<T>) serverOnly.computeIfAbsent(key,
+                    k -> new MappedRegistry(k, Lifecycle.experimental()).createRegistrationLookup()));
             }
         };
         RegistryOps<JsonElement> ops = RegistryOps.create(JsonOps.INSTANCE, lookups);

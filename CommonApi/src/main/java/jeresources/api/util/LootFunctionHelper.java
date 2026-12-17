@@ -47,7 +47,9 @@ public class LootFunctionHelper {
             try {
                 // TODO figure out how to create a client side LootContext
                 lootDrop.item = lootFunction.apply(lootDrop.item, null);
-            } catch (NullPointerException ignored) {
+            } catch (RuntimeException ignored) {
+                // no loot context on the client, or the function points at something only the server has
+                // (such as an exploration map's structures): keep the item as it is
             }
         }
     }
