@@ -4,7 +4,7 @@
 # Inputs (from Downloads\jeir-por): libraries/ (Prism libraries folder), the 4 mod jars, JDK 25.
 # Usage: build.sh <deps-dir> <jer-repo-dir> <jdk-bin-dir> <version-string>
 set -euo pipefail
-DEPS=$1; REPO=$2; J=$3; VER=${4:-1.11.0.local-26.4port}
+DEPS=$1; REPO=$2; J=$3; VER=${4:-1.11.0+26.4port}
 export JAVA_TOOL_OPTIONS= _JAVA_OPTIONS=
 KIT=$(cd "$(dirname "$0")" && pwd)
 MC=$DEPS/libraries/com/mojang/minecraft/26.4/minecraft-26.4-client.jar

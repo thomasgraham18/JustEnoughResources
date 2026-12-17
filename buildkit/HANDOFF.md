@@ -109,13 +109,17 @@ The Claude workspace can't reach maven.fabricmc.net or Mojang, so the jar is bui
   `Bootstrap.bootStrap()`) to check the ore output. ItemStacks can't be created outside the game, which is
   why `collect()` returns `FoundOre` records.
 - Deliver jars to `Downloads\jeir-por` and name them `...-portN.jar`. The latest is
-  `JustEnoughResources-Fabric-26.4-1.11.0-port7.jar` (version `1.11.0.local-26.4port.7`, server sync).
+  `JustEnoughResources-Fabric-26.4-1.11.0-port8.jar` (version `1.11.0+26.4port.8`; from port8 on the version
+  is SemVer with build metadata, since Fabric Loader warned about `.local-`).
 - The Gradle build (`gradlew build`) has never been run. Architectury Loom 1.17 may need bumping for 26.4.
 
 ## Open items
 - Villager trades tab: fixed in port5, Thomas to check it on his server.
 - Mob drops and chest loot on servers: port6 reads them from the jars; Thomas to check.
-- Server sync (port7): Thomas to check with the same jar on the client and the server.
+- Server sync (port7): works on Thomas's server (1946 tables, 73 trade sets, 57 KiB, built in 167 ms; client decoded
+  1941). port8 fixes the 5 that failed: exploration-map chests (shipwreck_map, underwater_ruin_*,
+  abandoned_camp_*) name structures, and worldgen/structure never reaches the client. Not checked yet: a modded
+  mob and chest, and a server without JEI.
 - Queued after port7: sync ore spawn data the same way (server, then jars, then the old fallback).
 - The GitHub release has to be made by hand (the API refuses it here). Use tag `v1.11.0-26.4-fork.1`, target
   `26.4`, the notes in `Downloads\jeir-por\release-notes.md`, and the port4 jar.
