@@ -48,3 +48,4 @@ run
 /screenshots/
 # hand-build output
 buildkit/out/
+buildkit/logs/

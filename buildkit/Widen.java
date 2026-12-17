@@ -42,6 +42,8 @@ public class Widen {
              ZipOutputStream zout = new ZipOutputStream(Files.newOutputStream(out))) {
             ZipEntry e;
             while ((e = zin.getNextEntry()) != null) {
+                // drop signatures: the classes change, so they would no longer verify
+                if (e.getName().matches("META-INF/[^/]+\\.(SF|RSA|EC|DSA)")) continue;
                 byte[] b = zin.readAllBytes();
                 if (e.getName().endsWith(".class")) b = transform(b);
                 zout.putNextEntry(new ZipEntry(e.getName()));
