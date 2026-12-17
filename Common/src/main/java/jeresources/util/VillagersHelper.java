@@ -5,6 +5,8 @@ import com.mojang.serialization.JsonOps;
 import jeresources.entry.VillagerEntry;
 import jeresources.entry.WanderingTraderEntry;
 import jeresources.platform.Services;
+import jeresources.sync.ClientSnapshot;
+import jeresources.sync.SyncSnapshot;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
@@ -76,6 +78,19 @@ public class VillagersHelper {
         HolderLookup.Provider clientRegistries = mc.level.registryAccess();
         TradeSource source = fromProvider(clientRegistries);
         if (source != null) return source;
+        SyncSnapshot snapshot = ClientSnapshot.get();
+        if (snapshot != null) {
+            // the server's bundle is authoritative, even when it has no trades: never top it up from the jars
+            try {
+                source = decode(snapshot.villagerTrades(), snapshot.tradeSets(), clientRegistries);
+            } catch (Exception e) {
+                LogHelper.warn("Could not decode the server's villager trades, skipping the villager tab: {}", e.toString());
+                return null;
+            }
+            LogHelper.info("Using {} trade sets from the server's JER sync bundle", source.tradeSetKeys().size());
+            if (source.tradeSetKeys().isEmpty()) return null;
+            return source;
+        }
         try {
             source = fromDataFiles(Services.PLATFORM.getDataRoots(), clientRegistries);
         } catch (Exception e) {
@@ -132,6 +147,18 @@ public class VillagersHelper {
             }
         }
 
+        Map<String, List<String>> setTrades = new LinkedHashMap<>();
+        for (var e : tradeSetJson.entrySet()) {
+            setTrades.put(e.getKey(), tradeIds(e.getValue(), tags).stream().map(Identifier::toString).toList());
+        }
+        return decode(tradeJson, setTrades, registries);
+    }
+
+    /**
+     * Decodes trades with the game's codec and groups them into trade sets. Shared by the data-file scan and the
+     * server's sync bundle, whose trade sets already list resolved trade ids. A trade that fails to decode is skipped.
+     */
+    public static TradeSource decode(Map<String, JsonElement> tradeJson, Map<String, List<String>> setTrades, HolderLookup.Provider registries) {
         RegistryOps<JsonElement> ops = RegistryOps.create(JsonOps.INSTANCE, registries);
         Map<Identifier, VillagerTrade> trades = new HashMap<>();
         int failed = 0;
@@ -149,12 +176,13 @@ public class VillagersHelper {
         if (failed > 0) LogHelper.info("Skipped {} villager trades that could not be decoded on the client", failed);
 
         Map<ResourceKey<TradeSet>, List<VillagerTrade>> sets = new LinkedHashMap<>();
-        for (var e : tradeSetJson.entrySet()) {
+        for (var e : setTrades.entrySet()) {
             Identifier setId = Identifier.tryParse(e.getKey());
             if (setId == null) continue;
             List<VillagerTrade> list = new ArrayList<>();
-            for (Identifier id : tradeIds(e.getValue(), tags)) {
-                VillagerTrade trade = trades.get(id);
+            for (String id : new LinkedHashSet<>(e.getValue())) {
+                Identifier tradeId = Identifier.tryParse(id);
+                VillagerTrade trade = tradeId == null ? null : trades.get(tradeId);
                 if (trade != null) list.add(trade);
             }
             sets.put(ResourceKey.create(Registries.TRADE_SET, setId), list);

@@ -15,6 +15,9 @@
     "license": "\"Don't Be a Jerk\" non-commercial care-free license",
     "environment": "*",
     "entrypoints": {
+      "main" : [
+        "jeresources.fabric.JEResourcesServer"
+      ],
       "client" : [
         "jeresources.fabric.JEResources"
       ],

@@ -52,6 +52,20 @@ public class LootTableScanner {
             }
         }
 
+        return decode(tableJson, predicateJson, modifierJson, registries, failures);
+    }
+
+    /**
+     * Decodes loot tables, predicates and item modifiers given as JSON by id, whether they came from the jars or from
+     * the server. An entry that fails to decode is skipped and counted; the rest are kept.
+     */
+    public static Result decode(Map<String, JsonElement> tableJson, Map<String, JsonElement> predicateJson,
+                                Map<String, JsonElement> modifierJson, HolderLookup.Provider registries) {
+        return decode(tableJson, predicateJson, modifierJson, registries, new Failures());
+    }
+
+    private static Result decode(Map<String, JsonElement> tableJson, Map<String, JsonElement> predicateJson,
+                                 Map<String, JsonElement> modifierJson, HolderLookup.Provider registries, Failures failures) {
         // Loot tables, predicates and item modifiers can refer to each other by id, so all three are decoded against
         // registries that hand out a reference for any id and are filled in afterwards, as the game's own loader does.
         MappedRegistry<LootTable> tableRegistry = new MappedRegistry<>(Registries.LOOT_TABLE, Lifecycle.experimental());

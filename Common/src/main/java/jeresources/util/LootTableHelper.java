@@ -4,6 +4,8 @@ import jeresources.api.drop.LootDrop;
 import jeresources.compatibility.CompatBase;
 import jeresources.config.Settings;
 import jeresources.platform.Services;
+import jeresources.sync.ClientSnapshot;
+import jeresources.sync.SyncSnapshot;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -154,28 +156,47 @@ public class LootTableHelper {
         return mobTableBuilder.getMobTables();
     }
 
-    private static LootTableFetcher scannedTables;
-    private static Object scannedFor;
+    private static LootTableFetcher cachedTables;
+    private static Object cachedSource, cachedRegistries;
 
     /**
-     * Where loot tables come from, in order: the integrated server in singleplayer; otherwise the loot table
-     * files in the game and mod jars (a dedicated server never sends them); otherwise none.
-     * The jar scan runs once per set of client registries, so joining another server scans again.
+     * Where loot tables come from, in order: the integrated server in singleplayer; the bundle a server with JER sent
+     * (authoritative: never topped up from the jars); the loot table files in the game and mod jars; none.
+     * Decoded tables are kept until the source or the client registries change.
      */
     public static LootTableFetcher getLootTableFetcher() {
         Level level = CompatBase.getServerLevel().orElseGet(CompatBase::getLevel);
         if (level.getServer() != null) {
             return new LootTableFetcher(level.getServer().reloadableRegistries());
         }
-        if (Settings.disableLootManagerReloading) {
+        SyncSnapshot snapshot = ClientSnapshot.get();
+        if (snapshot == null && Settings.disableLootManagerReloading) {
             return new LootTableFetcher();
         }
         HolderLookup.Provider registries = level.registryAccess();
-        if (scannedTables == null || scannedFor != registries) {
-            scannedFor = registries;
-            scannedTables = scanJars(registries);
+        Object source = snapshot != null ? snapshot : "jars";
+        if (cachedTables == null || cachedSource != source || cachedRegistries != registries) {
+            cachedSource = source;
+            cachedRegistries = registries;
+            cachedTables = snapshot != null ? decodeSnapshot(snapshot, registries) : scanJars(registries);
         }
-        return scannedTables;
+        return cachedTables;
+    }
+
+    private static LootTableFetcher decodeSnapshot(SyncSnapshot snapshot, HolderLookup.Provider registries) {
+        try {
+            long start = System.nanoTime();
+            LootTableScanner.Result result = LootTableScanner.decode(snapshot.lootTables(), snapshot.predicates(), snapshot.itemModifiers(), registries);
+            LogHelper.info("Using {} loot tables from the server's JER sync bundle (decoded in {} ms)", result.tables().size(), (System.nanoTime() - start) / 1000000);
+            if (result.failed() > 0) {
+                LogHelper.info("Skipped {} loot entries from the server that could not be decoded on the client, such as {}", result.failed(), result.failedSample());
+            }
+            return new LootTableFetcher(result.tables());
+        } catch (Exception e) {
+            // the bundle stays authoritative: show nothing rather than the jars' possibly different tables
+            LogHelper.warn("Could not decode the server's loot tables: {}", e.toString());
+            return new LootTableFetcher(java.util.Map.of());
+        }
     }
 
     private static LootTableFetcher scanJars(HolderLookup.Provider registries) {
@@ -191,5 +212,12 @@ public class LootTableHelper {
             LogHelper.warn("Could not read loot tables from the jars: {}", e.toString());
             return new LootTableFetcher();
         }
+    }
+
+    /** Forgets decoded tables, on disconnect. */
+    public static void clearCache() {
+        cachedTables = null;
+        cachedSource = null;
+        cachedRegistries = null;
     }
 }
