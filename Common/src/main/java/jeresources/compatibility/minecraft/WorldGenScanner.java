@@ -51,7 +51,7 @@ import java.util.stream.Stream;
  * code, and server-side datapacks are not seen.
  */
 public class WorldGenScanner {
-    private static final int SAMPLES = 100000;
+    private static final int SAMPLES = 1000000; // only for height shapes we can't compute exactly
     private static final int MIN_Y = -64;
     private static final int ARRAY_SIZE = 256 + 64; // JER's distribution arrays cover Y -64..255
 
@@ -268,7 +268,8 @@ public class WorldGenScanner {
 
         for (Map.Entry<String, Set<String>> dim : byDimension.entrySet()) {
             DimensionInfo info = DIMENSIONS.get(dim.getKey());
-            float[] shape = sampleShape(height, info.context(), random);
+            float[] shape = exactShape(heightJson.getAsJsonObject(), info.context());
+            if (shape == null) shape = sampleShape(height, info.context(), random);
             Restriction restriction = restrictionFor(info, dim.getValue(), dimensionBiomes.getOrDefault(dim.getKey(), Set.of()));
             for (OreSpec spec : ores) {
                 foundFor(id, spec, shape, veinsPerChunk, restriction, oreTag, found);
@@ -347,6 +348,44 @@ public class WorldGenScanner {
         long sum = 0;
         for (int i = 0; i < 2000; i++) sum += provider.sample(random);
         return sum / 2000.0;
+    }
+
+    /**
+     * Exact fraction of veins at each Y for vanilla's uniform and trapezoid height types,
+     * matching UniformHeight / TrapezoidHeight.sample (no randomness, so no noise). Null for other types.
+     */
+    private static float[] exactShape(JsonObject height, VerticalAnchor.Context context) {
+        if (!height.has("type")) return null;
+        String type = normalize(height.get("type").getAsString());
+        if (!type.equals("minecraft:uniform") && !type.equals("minecraft:trapezoid")) return null;
+        Integer min = anchor(height.get("min_inclusive"), context);
+        Integer max = anchor(height.get("max_inclusive"), context);
+        if (min == null || max == null || min > max) return null;
+        int plateau = height.has("plateau") ? height.get("plateau").getAsInt() : 0;
+        int range = max - min;
+        double[] p = new double[range + 1];
+        if (type.equals("minecraft:uniform") || plateau >= range) {
+            Arrays.fill(p, 1.0 / (range + 1));
+        } else {
+            // y = min + U[0, l] + U[0, k]
+            int k = (range - plateau) / 2;
+            int l = range - k;
+            double w = 1.0 / ((double) (l + 1) * (k + 1));
+            for (int a = 0; a <= l; a++)
+                for (int b = 0; b <= k; b++)
+                    p[a + b] += w;
+        }
+        float[] shape = new float[ARRAY_SIZE];
+        for (int i = 0; i <= range; i++) {
+            int idx = min + i - MIN_Y;
+            if (idx >= 0 && idx < ARRAY_SIZE) shape[idx] = (float) p[i];
+        }
+        return shape;
+    }
+
+    private static Integer anchor(JsonElement json, VerticalAnchor.Context context) {
+        if (json == null) return null;
+        return VerticalAnchor.CODEC.parse(JsonOps.INSTANCE, json).result().map(a -> a.resolveY(context)).orElse(null);
     }
 
     /** Fraction of veins centred at each Y (index 0 = Y -64). */
