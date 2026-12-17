@@ -46,3 +46,5 @@ run
 /logs/
 /crash-reports/
 /screenshots/
+# hand-build output
+buildkit/out/
