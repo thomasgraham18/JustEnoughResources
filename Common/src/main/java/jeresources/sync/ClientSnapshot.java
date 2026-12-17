@@ -38,8 +38,9 @@ public final class ClientSnapshot {
         SyncSnapshot result = ACCEPTED.accumulateAndGet(snapshot,
             (current, next) -> current != null && current.generation() >= next.generation() ? current : next);
         if (result == snapshot) {
-            LogHelper.info("Received JER sync bundle {}: {} loot tables, {} villager trades, {} trade sets ({} KiB, read in {} ms)",
+            LogHelper.info("Received JER sync bundle {}: {} loot tables, {} villager trades, {} trade sets, {} placed features, {} biomes ({} KiB, read in {} ms)",
                 snapshot.generation(), snapshot.lootTables().size(), snapshot.villagerTrades().size(), snapshot.tradeSets().size(),
+                snapshot.worldGen().placedFeatures().size(), snapshot.worldGen().biomes().size(),
                 payload.data().length / 1024, (System.nanoTime() - start) / 1000000);
         } else {
             LogHelper.info("Ignoring JER sync bundle {}: bundle {} is newer", snapshot.generation(), result.generation());

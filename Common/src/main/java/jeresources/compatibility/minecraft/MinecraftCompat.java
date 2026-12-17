@@ -26,6 +26,9 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.*;
 import jeresources.platform.Services;
+import jeresources.sync.ClientSnapshot;
+import jeresources.sync.ServerSnapshots;
+import jeresources.sync.SyncSnapshot;
 import jeresources.util.LogHelper;
 import java.util.HashMap;
 import java.util.Map;
@@ -66,15 +69,45 @@ public class MinecraftCompat extends CompatBase {
             .forEach(this::registerDungeonEntry);
     }
 
+    /**
+     * Where ore placements come from, in order: the integrated server in singleplayer; the world-gen data a server
+     * with JER sent (authoritative: never topped up from the jars or the hand-typed values); the world-gen files in
+     * the game and mod jars; the hand-typed vanilla values.
+     */
     private void registerOres() {
-        // Read ore placements from the game's (and mods') world-gen data; fall back to the hand-typed vanilla values.
-        int found = 0;
+        String source;
+        WorldGenScanner.Inputs inputs;
+        boolean authoritative;
         try {
-            found = WorldGenScanner.scan(Services.PLATFORM.getDataRoots(), this::registerWorldGen, block -> vanillaOreDrops().get(block));
+            var server = CompatBase.getServerLevel().map(level -> level.getServer()).orElse(null);
+            SyncSnapshot snapshot = ClientSnapshot.get();
+            if (server != null) {
+                source = "the integrated server";
+                inputs = WorldGenScanner.fromServerData(ServerSnapshots.worldGen(server.registryAccess()),
+                    ServerSnapshots.blockLootTables(server.reloadableRegistries().lookup()));
+                authoritative = false; // a broken integrated-server read still falls back, as the jar scan always did
+            } else if (snapshot != null) {
+                source = "the server's JER sync bundle";
+                inputs = WorldGenScanner.fromServerData(snapshot.worldGen(), snapshot.lootTables());
+                authoritative = true;
+            } else {
+                source = "the game and mod jars";
+                inputs = WorldGenScanner.readDataRoots(Services.PLATFORM.getDataRoots());
+                authoritative = false;
+            }
         } catch (Exception e) {
             LogHelper.warn("Reading ore world-gen data failed, using built-in vanilla values", e);
+            registerHardcodedOres();
+            return;
         }
-        if (found == 0) registerHardcodedOres();
+        int found = 0;
+        try {
+            found = WorldGenScanner.scan(inputs, this::registerWorldGen, block -> vanillaOreDrops().get(block));
+            LogHelper.info("Built {} ore world-gen entries from {}", found, source);
+        } catch (Exception e) {
+            LogHelper.warn("Building ores from " + source + " failed", e);
+        }
+        if (found == 0 && !authoritative) registerHardcodedOres();
     }
 
     private static Map<Block, LootDrop[]> vanillaOreDrops;

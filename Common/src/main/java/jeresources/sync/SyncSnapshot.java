@@ -32,29 +32,62 @@ public record SyncSnapshot(
     Map<String, JsonElement> predicates,
     Map<String, JsonElement> itemModifiers,
     Map<String, JsonElement> villagerTrades,
-    Map<String, List<String>> tradeSets) {
+    Map<String, List<String>> tradeSets,
+    WorldGen worldGen) {
 
-    /** Wire format version. Independent of the mod version: change it only when the format changes. */
-    public static final int PROTOCOL = 1;
+    /**
+     * What the ore scanner needs: placed features and features as the game's codecs write them, each biome as
+     * {@code {"features": [[placed feature ids], ...]}} (one list per generation step), and the members of the
+     * biome and block tags the scanner reads, already resolved.
+     */
+    public record WorldGen(Map<String, JsonElement> placedFeatures, Map<String, JsonElement> features,
+                           Map<String, JsonElement> biomes, Map<String, List<String>> biomeTags, Map<String, List<String>> blockTags) {
+        public static final WorldGen EMPTY = new WorldGen(Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
+
+        public WorldGen {
+            placedFeatures = copy(placedFeatures);
+            features = copy(features);
+            biomes = copy(biomes);
+            biomeTags = copyLists(biomeTags);
+            blockTags = copyLists(blockTags);
+        }
+
+        public int entryCount() {
+            return placedFeatures.size() + features.size() + biomes.size() + biomeTags.size() + blockTags.size();
+        }
+    }
+
+    /** Wire format version. Independent of the mod version: change it only when the format changes. 2 added world-gen. */
+    public static final int PROTOCOL = 2;
     public static final int MAX_COMPRESSED_BYTES = 32 * 1024 * 1024;
     public static final int MAX_JSON_BYTES = 256 * 1024 * 1024;
     public static final int MAX_ENTRIES = 500_000;
 
     private static final String LOOT_TABLE = "loot_table", PREDICATE = "predicate", ITEM_MODIFIER = "item_modifier",
-        VILLAGER_TRADE = "villager_trade", TRADE_SET = "trade_set";
+        VILLAGER_TRADE = "villager_trade", TRADE_SET = "trade_set", PLACED_FEATURE = "worldgen/placed_feature",
+        FEATURE = "worldgen/feature", BIOME = "worldgen/biome", BIOME_TAG = "tags/worldgen/biome", BLOCK_TAG = "tags/block";
 
     public SyncSnapshot {
-        lootTables = Collections.unmodifiableMap(new LinkedHashMap<>(lootTables));
-        predicates = Collections.unmodifiableMap(new LinkedHashMap<>(predicates));
-        itemModifiers = Collections.unmodifiableMap(new LinkedHashMap<>(itemModifiers));
-        villagerTrades = Collections.unmodifiableMap(new LinkedHashMap<>(villagerTrades));
-        Map<String, List<String>> sets = new LinkedHashMap<>();
-        tradeSets.forEach((k, v) -> sets.put(k, List.copyOf(v)));
-        tradeSets = Collections.unmodifiableMap(sets);
+        lootTables = copy(lootTables);
+        predicates = copy(predicates);
+        itemModifiers = copy(itemModifiers);
+        villagerTrades = copy(villagerTrades);
+        tradeSets = copyLists(tradeSets);
+        Objects.requireNonNull(worldGen);
     }
 
     public int entryCount() {
-        return lootTables.size() + predicates.size() + itemModifiers.size() + villagerTrades.size() + tradeSets.size();
+        return lootTables.size() + predicates.size() + itemModifiers.size() + villagerTrades.size() + tradeSets.size() + worldGen.entryCount();
+    }
+
+    private static Map<String, JsonElement> copy(Map<String, JsonElement> map) {
+        return Collections.unmodifiableMap(new LinkedHashMap<>(map));
+    }
+
+    private static Map<String, List<String>> copyLists(Map<String, List<String>> map) {
+        Map<String, List<String>> out = new LinkedHashMap<>();
+        map.forEach((k, v) -> out.put(k, List.copyOf(v)));
+        return Collections.unmodifiableMap(out);
     }
 
     public byte[] toBytes() throws IOException {
@@ -63,13 +96,12 @@ public record SyncSnapshot(
         root.add(PREDICATE, toObject(predicates));
         root.add(ITEM_MODIFIER, toObject(itemModifiers));
         root.add(VILLAGER_TRADE, toObject(villagerTrades));
-        JsonObject sets = new JsonObject();
-        tradeSets.forEach((id, trades) -> {
-            JsonArray array = new JsonArray();
-            trades.forEach(array::add);
-            sets.add(id, array);
-        });
-        root.add(TRADE_SET, sets);
+        root.add(TRADE_SET, toLists(tradeSets));
+        root.add(PLACED_FEATURE, toObject(worldGen.placedFeatures()));
+        root.add(FEATURE, toObject(worldGen.features()));
+        root.add(BIOME, toObject(worldGen.biomes()));
+        root.add(BIOME_TAG, toLists(worldGen.biomeTags()));
+        root.add(BLOCK_TAG, toLists(worldGen.blockTags()));
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         try (Writer writer = new OutputStreamWriter(new GZIPOutputStream(out), StandardCharsets.UTF_8)) {
             writer.write(root.toString());
@@ -98,18 +130,39 @@ public record SyncSnapshot(
         Map<String, JsonElement> predicates = readEntries(root, PREDICATE, entries);
         Map<String, JsonElement> itemModifiers = readEntries(root, ITEM_MODIFIER, entries);
         Map<String, JsonElement> villagerTrades = readEntries(root, VILLAGER_TRADE, entries);
-        Map<String, List<String>> tradeSets = new LinkedHashMap<>();
-        for (var e : readEntries(root, TRADE_SET, entries).entrySet()) {
-            if (!e.getValue().isJsonArray()) throw new InvalidSnapshotException("trade set " + e.getKey() + " is not a list");
-            List<String> trades = new ArrayList<>();
-            for (JsonElement v : e.getValue().getAsJsonArray()) {
-                if (!v.isJsonPrimitive() || !v.getAsJsonPrimitive().isString()) throw new InvalidSnapshotException("trade set " + e.getKey() + " has a non-id entry");
-                if (++entries[0] > MAX_ENTRIES) throw new InvalidSnapshotException("more than " + MAX_ENTRIES + " entries");
-                trades.add(v.getAsString());
-            }
-            tradeSets.put(e.getKey(), trades);
+        Map<String, List<String>> tradeSets = readLists(root, TRADE_SET, entries);
+        WorldGen worldGen = new WorldGen(
+            readObjects(root, PLACED_FEATURE, entries),
+            readObjects(root, FEATURE, entries),
+            readObjects(root, BIOME, entries),
+            readLists(root, BIOME_TAG, entries),
+            readLists(root, BLOCK_TAG, entries));
+        return new SyncSnapshot(generation, lootTables, predicates, itemModifiers, villagerTrades, tradeSets, worldGen);
+    }
+
+    /** A section whose entries must each be a JSON object (the scanner reads them as objects). */
+    private static Map<String, JsonElement> readObjects(JsonObject root, String section, int[] entries) throws InvalidSnapshotException {
+        Map<String, JsonElement> out = readEntries(root, section, entries);
+        for (var e : out.entrySet()) {
+            if (!e.getValue().isJsonObject()) throw new InvalidSnapshotException(section + " " + e.getKey() + " is not a JSON object");
         }
-        return new SyncSnapshot(generation, lootTables, predicates, itemModifiers, villagerTrades, tradeSets);
+        return out;
+    }
+
+    /** A section of id lists, such as trade sets and tags. */
+    private static Map<String, List<String>> readLists(JsonObject root, String section, int[] entries) throws InvalidSnapshotException {
+        Map<String, List<String>> out = new LinkedHashMap<>();
+        for (var e : readEntries(root, section, entries).entrySet()) {
+            if (!e.getValue().isJsonArray()) throw new InvalidSnapshotException(section + " " + e.getKey() + " is not a list");
+            List<String> ids = new ArrayList<>();
+            for (JsonElement v : e.getValue().getAsJsonArray()) {
+                if (!v.isJsonPrimitive() || !v.getAsJsonPrimitive().isString()) throw new InvalidSnapshotException(section + " " + e.getKey() + " has a non-id entry");
+                if (++entries[0] > MAX_ENTRIES) throw new InvalidSnapshotException("more than " + MAX_ENTRIES + " entries");
+                ids.add(v.getAsString());
+            }
+            out.put(e.getKey(), ids);
+        }
+        return out;
     }
 
     private static Map<String, JsonElement> readEntries(JsonObject root, String section, int[] entries) throws InvalidSnapshotException {
@@ -122,6 +175,16 @@ public record SyncSnapshot(
             out.put(e.getKey(), e.getValue());
         }
         return out;
+    }
+
+    private static JsonObject toLists(Map<String, List<String>> lists) {
+        JsonObject object = new JsonObject();
+        lists.forEach((id, ids) -> {
+            JsonArray array = new JsonArray();
+            ids.forEach(array::add);
+            object.add(id, array);
+        });
+        return object;
     }
 
     private static JsonObject toObject(Map<String, JsonElement> entries) {

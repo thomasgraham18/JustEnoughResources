@@ -10,6 +10,7 @@ import jeresources.api.restrictions.BiomeRestriction;
 import jeresources.api.restrictions.DimensionRestriction;
 import jeresources.api.restrictions.Restriction;
 import jeresources.entry.WorldGenEntry;
+import jeresources.sync.SyncSnapshot;
 import jeresources.util.DataFiles;
 import jeresources.util.LogHelper;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -67,37 +68,46 @@ public class WorldGenScanner {
     /** One "ore" or "scattered_ore" configured feature. */
     private record OreSpec(List<String> blocks, int size, List<String> targetTags) {}
 
+    /**
+     * What the scanner reads, as JSON by id: from the data files in the jars, or from the server's registries
+     * (see {@code ServerSnapshots}). Both give the same shapes, so the scanner doesn't know where they came from.
+     * Tags hold their raw entries; {@code #tag} entries are resolved here.
+     */
+    public record Inputs(Map<String, JsonObject> placedFeatures, Map<String, JsonObject> features, Map<String, JsonObject> biomes,
+                         Map<String, JsonObject> blockLootTables, Map<String, List<String>> biomeTags,
+                         Map<String, List<String>> placedFeatureTags, Map<String, List<String>> blockTags) {}
+
     // id -> json, later data roots override earlier ones (same as datapack order)
-    private final Map<String, JsonObject> placedFeatures = new LinkedHashMap<>();
-    private final Map<String, JsonObject> features = new HashMap<>();
-    private final Map<String, JsonObject> biomes = new LinkedHashMap<>();
-    private final Map<String, JsonObject> blockLootTables = new HashMap<>();
+    private final Map<String, JsonObject> placedFeatures;
+    private final Map<String, JsonObject> features;
+    private final Map<String, JsonObject> biomes;
+    private final Map<String, JsonObject> blockLootTables;
     // tag id -> raw entries, merged across roots
-    private final Map<String, List<String>> biomeTags = new HashMap<>();
-    private final Map<String, List<String>> placedFeatureTags = new HashMap<>();
-    private final Map<String, List<String>> blockTags = new HashMap<>();
+    private final Map<String, List<String>> biomeTags;
+    private final Map<String, List<String>> placedFeatureTags;
+    private final Map<String, List<String>> blockTags;
 
     private final Function<Block, LootDrop[]> knownDrops;
 
-    private WorldGenScanner(Function<Block, LootDrop[]> knownDrops) {
+    private WorldGenScanner(Inputs inputs, Function<Block, LootDrop[]> knownDrops) {
+        this.placedFeatures = inputs.placedFeatures();
+        this.features = inputs.features();
+        this.biomes = inputs.biomes();
+        this.blockLootTables = inputs.blockLootTables();
+        this.biomeTags = inputs.biomeTags();
+        this.placedFeatureTags = inputs.placedFeatureTags();
+        this.blockTags = inputs.blockTags();
         this.knownDrops = knownDrops;
     }
 
     /**
-     * @param dataRoots  roots that contain a {@code data/} folder (game jar first, then mods)
+     * @param inputs     the world-gen data, from {@link #readDataRoots} or from the server
      * @param register   receives each generated entry
      * @param knownDrops drops to show for a block, or null to read them from its loot table
      * @return the number of entries registered
      */
-    public static int scan(List<Path> dataRoots, Consumer<WorldGenEntry> register, Function<Block, LootDrop[]> knownDrops) {
-        WorldGenScanner scanner = new WorldGenScanner(knownDrops);
-        for (Path root : dataRoots) {
-            try {
-                scanner.load(root);
-            } catch (Exception e) {
-                LogHelper.warn("Could not read world-gen data from " + root, e);
-            }
-        }
+    public static int scan(Inputs inputs, Consumer<WorldGenEntry> register, Function<Block, LootDrop[]> knownDrops) {
+        WorldGenScanner scanner = new WorldGenScanner(inputs, knownDrops);
         int count = 0;
         for (FoundOre ore : scanner.collect()) {
             try {
@@ -106,35 +116,66 @@ public class WorldGenScanner {
                 LogHelper.debug("Skipping ore from {}: {}", ore.sourceFeature(), e.toString());
             }
         }
-        LogHelper.info("Built {} ore world-gen entries from game data", count);
         return count;
     }
 
     /** Reads the data and works out the ore graphs, without creating any items (usable outside the game). */
     public static List<FoundOre> collect(List<Path> dataRoots) {
-        WorldGenScanner scanner = new WorldGenScanner(b -> null);
-        for (Path root : dataRoots) {
-            try {
-                scanner.load(root);
-            } catch (Exception e) {
-                LogHelper.warn("Could not read world-gen data from " + root, e);
-            }
-        }
-        return scanner.collect();
+        return collect(readDataRoots(dataRoots));
+    }
+
+    public static List<FoundOre> collect(Inputs inputs) {
+        return new WorldGenScanner(inputs, b -> null).collect();
     }
 
     // ---------------------------------------------------------------- loading
 
-    private void load(Path root) throws IOException {
+    /** Reads the world-gen files from each root (game jar first, then mods); later roots override earlier ones. */
+    public static Inputs readDataRoots(List<Path> dataRoots) {
+        Inputs inputs = new Inputs(new LinkedHashMap<>(), new HashMap<>(), new LinkedHashMap<>(), new HashMap<>(),
+            new HashMap<>(), new HashMap<>(), new HashMap<>());
+        for (Path root : dataRoots) {
+            try {
+                load(root, inputs);
+            } catch (Exception e) {
+                LogHelper.warn("Could not read world-gen data from " + root, e);
+            }
+        }
+        return inputs;
+    }
+
+    /**
+     * Inputs from a server's registries, as {@code ServerSnapshots} writes them: biomes already list their placed
+     * features and tags are already resolved. Block drops come from the server's loot tables (ids "ns:blocks/x").
+     */
+    public static Inputs fromServerData(SyncSnapshot.WorldGen worldGen, Map<String, JsonElement> lootTables) {
+        Map<String, JsonObject> blockTables = new HashMap<>();
+        lootTables.forEach((id, json) -> {
+            int colon = id.indexOf(':');
+            if (colon > 0 && id.startsWith("blocks/", colon + 1) && json.isJsonObject()) {
+                blockTables.put(id.substring(0, colon + 1) + id.substring(colon + 1 + "blocks/".length()), json.getAsJsonObject());
+            }
+        });
+        return new Inputs(objects(worldGen.placedFeatures()), objects(worldGen.features()), objects(worldGen.biomes()),
+            blockTables, worldGen.biomeTags(), Map.of(), worldGen.blockTags());
+    }
+
+    private static Map<String, JsonObject> objects(Map<String, JsonElement> json) {
+        Map<String, JsonObject> out = new LinkedHashMap<>();
+        json.forEach((id, element) -> { if (element.isJsonObject()) out.put(id, element.getAsJsonObject()); });
+        return out;
+    }
+
+    private static void load(Path root, Inputs in) throws IOException {
         DataFiles.forEachNamespace(root, (nsDir, ns) -> {
-            loadDir(nsDir.resolve("worldgen/placed_feature"), ns, (id, json) -> placedFeatures.put(id, json.getAsJsonObject()));
-            loadDir(nsDir.resolve("worldgen/configured_feature"), ns, (id, json) -> features.put(id, json.getAsJsonObject()));
-            loadDir(nsDir.resolve("worldgen/feature"), ns, (id, json) -> features.put(id, json.getAsJsonObject()));
-            loadDir(nsDir.resolve("worldgen/biome"), ns, (id, json) -> biomes.put(id, json.getAsJsonObject()));
-            loadDir(nsDir.resolve("loot_table/blocks"), ns, (id, json) -> blockLootTables.put(id, json.getAsJsonObject()));
-            loadDir(nsDir.resolve("tags/worldgen/biome"), ns, (id, json) -> DataFiles.mergeTag(biomeTags, id, json));
-            loadDir(nsDir.resolve("tags/worldgen/placed_feature"), ns, (id, json) -> DataFiles.mergeTag(placedFeatureTags, id, json));
-            loadDir(nsDir.resolve("tags/block"), ns, (id, json) -> DataFiles.mergeTag(blockTags, id, json));
+            loadDir(nsDir.resolve("worldgen/placed_feature"), ns, (id, json) -> in.placedFeatures().put(id, json.getAsJsonObject()));
+            loadDir(nsDir.resolve("worldgen/configured_feature"), ns, (id, json) -> in.features().put(id, json.getAsJsonObject()));
+            loadDir(nsDir.resolve("worldgen/feature"), ns, (id, json) -> in.features().put(id, json.getAsJsonObject()));
+            loadDir(nsDir.resolve("worldgen/biome"), ns, (id, json) -> in.biomes().put(id, json.getAsJsonObject()));
+            loadDir(nsDir.resolve("loot_table/blocks"), ns, (id, json) -> in.blockLootTables().put(id, json.getAsJsonObject()));
+            loadDir(nsDir.resolve("tags/worldgen/biome"), ns, (id, json) -> DataFiles.mergeTag(in.biomeTags(), id, json));
+            loadDir(nsDir.resolve("tags/worldgen/placed_feature"), ns, (id, json) -> DataFiles.mergeTag(in.placedFeatureTags(), id, json));
+            loadDir(nsDir.resolve("tags/block"), ns, (id, json) -> DataFiles.mergeTag(in.blockTags(), id, json));
         });
     }
 
