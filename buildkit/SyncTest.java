@@ -5,6 +5,7 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.JsonOps;
 import com.mojang.serialization.Lifecycle;
 import io.netty.buffer.Unpooled;
+import jeresources.compatibility.minecraft.WorldGenScanner;
 import jeresources.sync.ClientSnapshot;
 import jeresources.sync.ServerSnapshots;
 import jeresources.sync.SyncPayload;
@@ -18,6 +19,7 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.core.Registry;
 import net.minecraft.core.MappedRegistry;
 import net.minecraft.core.RegistrationInfo;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.data.registries.VanillaRegistries;
 import net.minecraft.network.FriendlyByteBuf;
@@ -61,8 +63,13 @@ public class SyncTest {
         SyncSnapshot built = ServerSnapshots.snapshot(reloadable, VanillaRegistries.createReloadableLookup(world), 1);
         long t1 = System.nanoTime();
         check("trade sets that can't be read are left out, not fatal", built.tradeSets().isEmpty() && built.villagerTrades().size() > 0);
-        // ...and the trade sets go in as the server would send them: each set's trade ids, tags already resolved
-        built = new SyncSnapshot(1, built.lootTables(), built.predicates(), built.itemModifiers(), built.villagerTrades(), resolvedTradeSets(roots));
+        // Tags can't be bound offline either, so the biome tags are left out and counted the same way.
+        check("tags that can't be read are left out, not fatal", built.worldGen().biomeTags().isEmpty() && !built.worldGen().placedFeatures().isEmpty());
+        // ...and they go in as the server would send them: each trade set's trade ids and each tag's members, resolved
+        SyncSnapshot.WorldGen wg = built.worldGen();
+        wg = new SyncSnapshot.WorldGen(wg.placedFeatures(), wg.features(), wg.biomes(), resolvedTags(roots, "tags/worldgen/biome",
+            List.of("minecraft:is_overworld", "minecraft:is_nether", "minecraft:is_end")), resolvedTags(roots, "tags/block", List.of("c:ores")));
+        built = new SyncSnapshot(1, built.lootTables(), built.predicates(), built.itemModifiers(), built.villagerTrades(), resolvedTradeSets(roots), wg);
         byte[] bytes = built.toBytes();
         long t2 = System.nanoTime();
         SyncSnapshot received = SyncSnapshot.fromBytes(1, bytes);
@@ -98,8 +105,27 @@ public class SyncTest {
         for (var key : fileTrades.tradeSetKeys()) sameSizes &= fileTrades.trades(key).size() == bundleTrades.trades(key).size();
         check("each trade set has as many trades as from the jar scan", sameSizes);
 
+        // ---- ores: the server's world-gen registries -> bundle -> scanner, compared with scanning the jar files
+        System.out.printf("world-gen: %d placed features, %d features, %d biomes, tags %s%n", received.worldGen().placedFeatures().size(),
+            received.worldGen().features().size(), received.worldGen().biomes().size(), received.worldGen().biomeTags().keySet());
+        List<String> oresFromJars = describe(WorldGenScanner.collect(roots));
+        List<String> oresFromBundle = describe(WorldGenScanner.collect(WorldGenScanner.fromServerData(received.worldGen(), received.lootTables())));
+        System.out.println("ores: jar scan " + oresFromJars.size() + ", bundle " + oresFromBundle.size());
+        check("bundle has every placed feature and biome of the jars",
+            received.worldGen().placedFeatures().size() == WorldGenScanner.readDataRoots(roots).placedFeatures().size()
+            && received.worldGen().biomes().size() == WorldGenScanner.readDataRoots(roots).biomes().size());
+        check("ores from the bundle match the jar scan (blocks, heights, chances, dimension, biomes)", oresFromBundle.equals(oresFromJars));
+        if (!oresFromBundle.equals(oresFromJars)) {
+            List<String> onlyJars = new ArrayList<>(oresFromJars); onlyJars.removeAll(oresFromBundle);
+            List<String> onlyBundle = new ArrayList<>(oresFromBundle); onlyBundle.removeAll(oresFromJars);
+            onlyJars.stream().limit(5).forEach(l -> System.out.println("  only jars:   " + l));
+            onlyBundle.stream().limit(5).forEach(l -> System.out.println("  only bundle: " + l));
+        }
+        check("empty world-gen gives no ores (and the bundle stays authoritative)",
+            WorldGenScanner.collect(WorldGenScanner.fromServerData(SyncSnapshot.WorldGen.EMPTY, Map.of())).isEmpty());
+
         // ---- empty server data: valid, and stays empty (no jar top-up happens in the helpers)
-        SyncSnapshot empty = new SyncSnapshot(2, Map.of(), Map.of(), Map.of(), Map.of(), Map.of());
+        SyncSnapshot empty = new SyncSnapshot(2, Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), SyncSnapshot.WorldGen.EMPTY);
         SyncSnapshot emptyBack = SyncSnapshot.fromBytes(2, empty.toBytes());
         check("empty bundle is valid", emptyBack.entryCount() == 0);
         check("empty bundle decodes to no loot tables",
@@ -116,7 +142,7 @@ public class SyncTest {
         trades.put("test:broken_trade", json("{\"wants\":42}"));
         Map<String, List<String>> sets = new LinkedHashMap<>(received.tradeSets());
         sets.put("test:set", List.of("test:broken_trade", "test:missing_trade", received.villagerTrades().keySet().iterator().next()));
-        SyncSnapshot partial = SyncSnapshot.fromBytes(3, new SyncSnapshot(3, mixed, Map.of(), Map.of(), trades, sets).toBytes());
+        SyncSnapshot partial = SyncSnapshot.fromBytes(3, new SyncSnapshot(3, mixed, Map.of(), Map.of(), trades, sets, SyncSnapshot.WorldGen.EMPTY).toBytes());
         LootTableScanner.Result partialLoot = LootTableScanner.decode(partial.lootTables(), partial.predicates(), partial.itemModifiers(), world);
         check("partial: good loot table kept", partialLoot.tables().containsKey(lootKey("test:good")));
         check("partial: 3 bad loot tables skipped and counted", partialLoot.tables().size() == 1 && partialLoot.failed() == 3);
@@ -132,6 +158,8 @@ public class SyncTest {
         rejects("gzip of a JSON array", gzip("[1,2,3]".getBytes(StandardCharsets.UTF_8)));
         rejects("section that is not an object", gzip("{\"loot_table\":[1]}".getBytes(StandardCharsets.UTF_8)));
         rejects("trade set that is not a list", gzip("{\"trade_set\":{\"a:b\":\"c:d\"}}".getBytes(StandardCharsets.UTF_8)));
+        rejects("feature that is not an object", gzip("{\"worldgen/placed_feature\":{\"a:b\":\"x\"}}".getBytes(StandardCharsets.UTF_8)));
+        rejects("tag with a non-id entry", gzip("{\"tags/block\":{\"c:ores\":[1]}}".getBytes(StandardCharsets.UTF_8)));
         rejects("trade set with a non-id entry", gzip("{\"trade_set\":{\"a:b\":[{\"x\":1}]}}".getBytes(StandardCharsets.UTF_8)));
         rejects("deeply nested JSON", gzip(("{\"loot_table\":{\"a:b\":" + "[".repeat(100_000) + "]".repeat(100_000) + "}}").getBytes(StandardCharsets.UTF_8)));
 
@@ -243,10 +271,37 @@ public class SyncTest {
         return out;
     }
 
+    /** The members of each named tag, #tags expanded, as the server's registry would list them. */
+    static Map<String, List<String>> resolvedTags(List<Path> roots, String dir, List<String> names) throws Exception {
+        Map<String, List<String>> tags = new HashMap<>();
+        for (Path root : roots) {
+            DataFiles.forEachNamespace(root, (d, ns) -> DataFiles.loadDir(d.resolve(dir), ns, (id, j) -> DataFiles.mergeTag(tags, id, j), id -> {}));
+        }
+        Map<String, List<String>> out = new LinkedHashMap<>();
+        for (String name : names) {
+            if (!tags.containsKey(name)) continue;
+            Set<String> ids = new LinkedHashSet<>();
+            expand("#" + name, tags, ids, new HashSet<>());
+            out.put(name, new ArrayList<>(ids));
+        }
+        return out;
+    }
+
     static void expand(String entry, Map<String, List<String>> tags, Set<String> out, Set<String> seen) {
         if (!entry.startsWith("#")) { out.add(Identifier.parse(entry).toString()); return; }
         String tag = Identifier.parse(entry.substring(1)).toString();
         if (seen.add(tag)) tags.getOrDefault(tag, List.of()).forEach(v -> expand(v, tags, out, seen));
+    }
+
+    /** One sorted line per ore graph, with its full distribution, so two scans can be compared exactly. */
+    static List<String> describe(List<WorldGenScanner.FoundOre> ores) {
+        List<String> out = new ArrayList<>();
+        for (WorldGenScanner.FoundOre o : ores) {
+            out.add(o.sourceFeature() + " " + o.blocks().stream().map(b -> BuiltInRegistries.BLOCK.getKey(b).toString()).toList()
+                + " " + Arrays.toString(o.distribution()) + " " + o.restriction());
+        }
+        Collections.sort(out);
+        return out;
     }
 
     static int distinctTrades(VillagersHelper.TradeSource source) {

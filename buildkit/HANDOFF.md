@@ -52,8 +52,19 @@ login configuration, so server-only datapacks and KubeJS changes show up.
   scan, plus the failure cases (empty, partial failures, malformed gzip/JSON, nesting, oversized, bomb, too many
   entries, wrong protocol, older generation, disconnect). Offline the trade_set registry can't bind its tags, so the
   test feeds trade sets resolved from the files; reading them from a live registry is an in-game check.
-- Not yet: refreshing a connected client after /reload (step 4 of the plan). Ore spawn data isn't synced yet;
-  Thomas queued that as its own step after port7.
+- Not yet: refreshing a connected client after /reload (step 4 of the plan).
+
+## Ore spawns through the same sources (port9, needs an in-game check)
+Protocol 2 adds world-gen to the bundle: placed features and features (game codecs), each biome as
+`{"features": [[placed feature ids]...]}` (only what the scanner reads, not whole biomes), and the members of
+`minecraft:is_overworld/is_nether/is_end` and `c:ores`. `WorldGenScanner` now takes an `Inputs` record
+(`readDataRoots` for the jars, `fromServerData` for a server), so one scanner serves every source. Ore drops for
+modded ores come from the bundle's `blocks/` loot tables.
+`MinecraftCompat.registerOres()` order: integrated server in singleplayer (new: its registries, so datapacks count),
+then the server's bundle (authoritative, no hard-coded top-up), then the jar files, then the hand-typed values.
+`SyncTest`: 41 of 41 vanilla ores from the bundle match the jar scan exactly (blocks, every Y value, dimension,
+biomes); the vanilla bundle is now 75 KiB. ScanTest output is unchanged. Offline, biome tags can't be bound
+either, so the test feeds them from the files.
 
 ## Bigger picture
 Thomas runs a modded **Fabric 26.4** server for friends (`C:\Games\mc`, Prism on the client side) and
@@ -109,7 +120,7 @@ The Claude workspace can't reach maven.fabricmc.net or Mojang, so the jar is bui
   `Bootstrap.bootStrap()`) to check the ore output. ItemStacks can't be created outside the game, which is
   why `collect()` returns `FoundOre` records.
 - Deliver jars to `Downloads\jeir-por` and name them `...-portN.jar`. The latest is
-  `JustEnoughResources-Fabric-26.4-1.11.0-port8.jar` (version `1.11.0+26.4port.8`; from port8 on the version
+  `JustEnoughResources-Fabric-26.4-1.11.0-port9.jar` (version `1.11.0+26.4port.9`; from port8 on the version
   is SemVer with build metadata, since Fabric Loader warned about `.local-`).
 - The Gradle build (`gradlew build`) has never been run. Architectury Loom 1.17 may need bumping for 26.4.
 
@@ -120,7 +131,7 @@ The Claude workspace can't reach maven.fabricmc.net or Mojang, so the jar is bui
   1941). port8 fixes the 5 that failed: exploration-map chests (shipwreck_map, underwater_ruin_*,
   abandoned_camp_*) name structures, and worldgen/structure never reaches the client. Not checked yet: a modded
   mob and chest, and a server without JEI.
-- Queued after port7: sync ore spawn data the same way (server, then jars, then the old fallback).
+- Ore spawn sync (port9): Thomas to check the ore tab on his server and in singleplayer.
 - The GitHub release has to be made by hand (the API refuses it here). Use tag `v1.11.0-26.4-fork.1`, target
   `26.4`, the notes in `Downloads\jeir-por\release-notes.md`, and the port4 jar.
 - Not yet checked in game: Ice Caves ore graphs and the biome-name tooltips in port4.
