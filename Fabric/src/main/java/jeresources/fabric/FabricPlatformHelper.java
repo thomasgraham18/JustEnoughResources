@@ -56,6 +56,18 @@ public class FabricPlatformHelper implements IPlatformHelper {
     }
 
     @Override
+    public java.util.List<Path> getDataRoots() {
+        java.util.List<Path> roots = new java.util.ArrayList<>();
+        // vanilla first so mods can override it, like datapacks do
+        FabricLoader.getInstance().getModContainer("minecraft").ifPresent(mc -> roots.addAll(mc.getRootPaths()));
+        FabricLoader.getInstance().getAllMods().stream()
+            .filter(mod -> !mod.getMetadata().getId().equals("minecraft"))
+            .sorted(java.util.Comparator.comparing(mod -> mod.getMetadata().getId()))
+            .forEach(mod -> roots.addAll(mod.getRootPaths()));
+        return roots;
+    }
+
+    @Override
     public ILootTableHelper getLootTableHelper() {
         if (lootTableHelper == null) {
             lootTableHelper = new ILootTableHelper() {};

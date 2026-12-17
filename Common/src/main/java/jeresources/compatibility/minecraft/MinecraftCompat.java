@@ -25,6 +25,10 @@ import net.minecraft.world.entity.monster.Shulker;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.*;
+import jeresources.platform.Services;
+import jeresources.util.LogHelper;
+import java.util.HashMap;
+import java.util.Map;
 
 public class MinecraftCompat extends CompatBase {
     @Override
@@ -60,6 +64,43 @@ public class MinecraftCompat extends CompatBase {
     }
 
     private void registerOres() {
+        // Read ore placements from the game's (and mods') world-gen data; fall back to the hand-typed vanilla values.
+        int found = 0;
+        try {
+            found = WorldGenScanner.scan(Services.PLATFORM.getDataRoots(), this::registerWorldGen, block -> vanillaOreDrops().get(block));
+        } catch (Exception e) {
+            LogHelper.warn("Reading ore world-gen data failed, using built-in vanilla values", e);
+        }
+        if (found == 0) registerHardcodedOres();
+    }
+
+    private static Map<Block, LootDrop[]> vanillaOreDrops;
+
+    private static Map<Block, LootDrop[]> vanillaOreDrops() {
+        if (vanillaOreDrops == null) {
+            Map<Block, LootDrop[]> m = new HashMap<>();
+            putOre(m, Blocks.COAL_ORE, Blocks.DEEPSLATE_COAL_ORE, new LootDrop(new ItemStack(Items.COAL), 1, 4, Conditional.affectedByFortune));
+            putOre(m, Blocks.COPPER_ORE, Blocks.DEEPSLATE_COPPER_ORE, new LootDrop(new ItemStack(Items.RAW_COPPER), 2, 20, Conditional.affectedByFortune));
+            putOre(m, Blocks.LAPIS_ORE, Blocks.DEEPSLATE_LAPIS_ORE, new LootDrop(new ItemStack(Items.LAPIS_LAZULI), 4, 36, Conditional.affectedByFortune));
+            putOre(m, Blocks.IRON_ORE, Blocks.DEEPSLATE_IRON_ORE, new LootDrop(new ItemStack(Items.RAW_IRON), 1, 4, Conditional.affectedByFortune));
+            putOre(m, Blocks.GOLD_ORE, Blocks.DEEPSLATE_GOLD_ORE, new LootDrop(new ItemStack(Items.RAW_GOLD), 1, 4, Conditional.affectedByFortune));
+            putOre(m, Blocks.REDSTONE_ORE, Blocks.DEEPSLATE_REDSTONE_ORE, new LootDrop(new ItemStack(Items.REDSTONE), 1, 32, Conditional.affectedByFortune));
+            putOre(m, Blocks.DIAMOND_ORE, Blocks.DEEPSLATE_DIAMOND_ORE, new LootDrop(new ItemStack(Items.DIAMOND), 1, 4, Conditional.affectedByFortune));
+            putOre(m, Blocks.EMERALD_ORE, Blocks.DEEPSLATE_EMERALD_ORE, new LootDrop(new ItemStack(Items.EMERALD), 1, 4, Conditional.affectedByFortune));
+            putOre(m, Blocks.NETHER_QUARTZ_ORE, null, new LootDrop(new ItemStack(Items.QUARTZ), 1, 4, Conditional.affectedByFortune));
+            putOre(m, Blocks.NETHER_GOLD_ORE, null, new LootDrop(new ItemStack(Items.GOLD_NUGGET), 2, 24, Conditional.affectedByFortune));
+            m.put(Blocks.ANCIENT_DEBRIS, new LootDrop[0]);
+            vanillaOreDrops = m;
+        }
+        return vanillaOreDrops;
+    }
+
+    private static void putOre(Map<Block, LootDrop[]> m, Block ore, Block deepslate, LootDrop... drops) {
+        m.put(ore, drops);
+        if (deepslate != null) m.put(deepslate, drops);
+    }
+
+    private void registerHardcodedOres() {
         // Overworld
         // Coal ore
         registerWorldGen(new WorldGenEntry(new ItemStack(Blocks.COAL_ORE), new ItemStack(Blocks.DEEPSLATE_COAL_ORE), new DistributionSquare(30, 16, 136, 256), new Restriction(DimensionRestriction.OVERWORLD), true, new LootDrop(new ItemStack(Items.COAL), 1, 4, Conditional.affectedByFortune)));

@@ -26,4 +26,9 @@ public interface IPlatformHelper {
     Path getConfigDir();
 
     ILootTableHelper getLootTableHelper();
+
+    /** Roots (game jar first, then mods) whose data/ folders hold world-gen files. */
+    default java.util.List<Path> getDataRoots() {
+        return java.util.List.of();
+    }
 }
