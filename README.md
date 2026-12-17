@@ -31,6 +31,20 @@ NeoForge isn't ported in this fork.
 | Mob drops and chest loot | Blank on dedicated servers | Read from the loot tables. Every `chests/` table becomes a dungeon entry, including modded chests and trial chambers. |
 | Server sync | None | A server running this JER sends its loot tables, villager trades and ore world-gen to players at login, so datapack and KubeJS changes show up |
 
+### More accurate ore graphs
+
+Upstream JER drew the vanilla ore graphs from values typed into the code. That was a sensible approach for older world generation, but it meant the graphs had to be updated by hand whenever Minecraft changed its ore placement, and ores from other mods didn't appear unless those mods registered them.
+
+This fork reads the ore placement from the game's own world-gen data instead:
+
+- **Real placement numbers.** For every placed feature that generates ore, JER reads the number of veins per chunk, the rarity, the vein size and the height range from the data files, as the game does.
+- **Exact height curves.** Uniform and trapezoid heights, which vanilla uses for its ores, are calculated exactly, using the same maths as the game's height providers. Any other height type is sampled a million times.
+- **Where it spawns.** The dimension and biomes come from the biome data and the `is_overworld`, `is_nether` and `is_end` tags. An ore that only generates in some biomes shows those biome names in its tooltip.
+- **Modded ores and drops.** Ores from mods and datapacks show up automatically. Their drops are read from each block's loot table.
+- **The server's own data.** With JER on the server, the graphs come from the server's live world-gen, including datapack changes. A 173-mod server produced 63 ore entries this way.
+
+The hand-typed values are still there as the last fallback.
+
 ### Where the data comes from
 
 For loot, trades and ores, JER uses the first source that works:
@@ -79,16 +93,18 @@ See [`buildkit/HANDOFF.md`](buildkit/HANDOFF.md) for the full notes.
 
 Checked in game on a 173-mod Fabric server:
 
-- Server sync of loot tables and villager trades (port7)
+- Server sync of loot tables, villager trades and ore world-gen (ports 7 and 9)
 - Vanilla mob drops and villager trades
 
 Tested offline only, not yet checked in game:
 
 - The treasure-map chest fix (port8)
-- Ore sync, and ores read from the integrated server in singleplayer (port9)
+- Ores read from the integrated server in singleplayer (port9)
 - Running a server with JER but without JEI
 - Modded mobs and chests
 - Refreshing players who are already connected after `/reload`. Players get the new data when they next join.
+
+Known limits: the cartographer's explorer-map trades don't appear, since previewing a map needs a real world. A loot table that uses a mod installed only on the server can't be shown on the client.
 
 ## Credits and licence
 
