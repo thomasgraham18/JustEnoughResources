@@ -52,3 +52,4 @@ echo "Built $OUT"
 #   $J/javac -cp "$KIT/out/classes:$CP" -d $KIT/out/test $KIT/ScanTest.java
 #   $J/java -cp "$KIT/out/test:$KIT/out/classes:$CP" ScanTest $MC $DEPS/nested/fabric-convention-tags-v2-*.jar
 #   TradeTest.java takes the same jars and prints the villager trades read from the data files.
+#   SyncTest.java takes the MC jar and checks the server sync bundle, failure cases included.

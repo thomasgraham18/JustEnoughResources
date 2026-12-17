@@ -27,7 +27,33 @@ the same way). It runs once per client registryAccess. A broken file is skipped 
 hand-typed list only if nothing can be listed. Modded chests are named `ns:chests/...`; chests without a JER
 translation (trial chambers etc.) show their raw id. `buildkit/LootTest.java`: all 1473 vanilla tables decode, and
 broken JSON, codec errors and unknown items are skipped one by one.
-Next: port7 server sync, per the plan doc "JER 26.4: server sync for loot and trades" (Thomas's revised version).
+
+## Server sync for loot and trades (port7, needs an in-game check)
+Plan doc: "JER 26.4: server sync for loot and trades". With JER on the server too, the server sends its own loot
+tables, predicates, item modifiers, villager trades and trade sets (ids already resolved) to JER clients during
+login configuration, so server-only datapacks and KubeJS changes show up.
+- `jeresources.sync.SyncSnapshot`: the data as gzipped JSON. `fromBytes` treats it as untrusted: 32 MiB compressed,
+  256 MiB unpacked, 500k entries, every section checked; anything wrong rejects the whole bundle.
+  `PROTOCOL` (1) is independent of the mod version.
+- `SyncPayload`: protocol, generation, bytes. Registered with Fabric's `registerLarge` on
+  `clientboundConfiguration`, so Fabric splits and joins big payloads (no chunk format of our own).
+- `ServerSnapshots`: built once per data generation (keyed on `reloadableRegistries()`, so /reload makes a new
+  one), the same bytes go to every player. Logs counts, KiB and ms. Entries that can't be encoded are left out and
+  counted.
+- `ClientSnapshot`: keeps the newest valid bundle; invalid, wrong-protocol or older ones never replace it.
+  Cleared on disconnect (configuration and play), together with `LootTableHelper`'s cache.
+- `jeresources.fabric.JEResourcesServer` (new `main` entrypoint) has no client or JEI classes. It skips the
+  singleplayer owner (who reads the integrated server directly) but sends to LAN guests.
+- Order of sources, loot and trades alike: integrated server, then the server's bundle (authoritative even when
+  empty or partly undecodable, never topped up from the jars), then the jar scan, then nothing.
+- JEI starts on the recipe sync in the play phase, after configuration, so the bundle is always in before JER reads
+  it. The bundle is unpacked on the thread Fabric hands it to; it takes milliseconds for vanilla.
+- `buildkit/SyncTest.java`: vanilla round trip (1473 tables, 68 trade sets, 393 trades, 47 KiB) matches the jar
+  scan, plus the failure cases (empty, partial failures, malformed gzip/JSON, nesting, oversized, bomb, too many
+  entries, wrong protocol, older generation, disconnect). Offline the trade_set registry can't bind its tags, so the
+  test feeds trade sets resolved from the files; reading them from a live registry is an in-game check.
+- Not yet: refreshing a connected client after /reload (step 4 of the plan). Ore spawn data isn't synced yet;
+  Thomas queued that as its own step after port7.
 
 ## Bigger picture
 Thomas runs a modded **Fabric 26.4** server for friends (`C:\Games\mc`, Prism on the client side) and
@@ -83,12 +109,14 @@ The Claude workspace can't reach maven.fabricmc.net or Mojang, so the jar is bui
   `Bootstrap.bootStrap()`) to check the ore output. ItemStacks can't be created outside the game, which is
   why `collect()` returns `FoundOre` records.
 - Deliver jars to `Downloads\jeir-por` and name them `...-portN.jar`. The latest is
-  `JustEnoughResources-Fabric-26.4-1.11.0-port6.jar` (version `1.11.0.local-26.4port.6`, loot from the jars).
+  `JustEnoughResources-Fabric-26.4-1.11.0-port7.jar` (version `1.11.0.local-26.4port.7`, server sync).
 - The Gradle build (`gradlew build`) has never been run. Architectury Loom 1.17 may need bumping for 26.4.
 
 ## Open items
 - Villager trades tab: fixed in port5, Thomas to check it on his server.
-- Mob drops and chest loot on servers: port6 reads them from the jars; Thomas to check. Server sync is port7.
+- Mob drops and chest loot on servers: port6 reads them from the jars; Thomas to check.
+- Server sync (port7): Thomas to check with the same jar on the client and the server.
+- Queued after port7: sync ore spawn data the same way (server, then jars, then the old fallback).
 - The GitHub release has to be made by hand (the API refuses it here). Use tag `v1.11.0-26.4-fork.1`, target
   `26.4`, the notes in `Downloads\jeir-por\release-notes.md`, and the port4 jar.
 - Not yet checked in game: Ice Caves ore graphs and the biome-name tooltips in port4.
