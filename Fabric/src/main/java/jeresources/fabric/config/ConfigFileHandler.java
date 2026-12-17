@@ -18,7 +18,8 @@ public class ConfigFileHandler {
     public static void readFromConfig() {
         JsonObject root = new JsonObject();
         Gson gson = new Gson();
-        try (FileReader file = new FileReader(getConfigFile())) {
+        // no file yet on a first start: the defaults apply, nothing to report
+        if (getConfigFile().exists()) try (FileReader file = new FileReader(getConfigFile())) {
             root = JsonParser.parseReader(file).getAsJsonObject();
         } catch (IOException e) {
             LogHelper.error(e.getMessage());
